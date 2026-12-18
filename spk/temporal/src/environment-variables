@@ -53,9 +53,10 @@ TEMPORAL_DEFAULT_NAMESPACE_RETENTION=72h
 TEMPORAL_STARTUP_TIMEOUT=60
 
 # Optional Litestream continuous SQLite replication (disabled by default).
-# Configure /var/packages/temporal/var/litestream.yml and store S3 credentials
-# in /var/packages/temporal/var/litestream.env (chmod 600, owned by sc-temporal)
-# before enabling.
+# Can be configured directly in the DSM install/upgrade wizard (reinstall the
+# same SPK), or manually via /var/packages/temporal/var/litestream.yml and
+# mode 600 credential files (litestream_access_key / litestream_secret_key or
+# litestream.env owned by sc-temporal).
 LITESTREAM_ENABLED=false
 LITESTREAM_LOG_LEVEL=info
 #LITESTREAM_CONFIG=/var/packages/temporal/var/litestream.yml

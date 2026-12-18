@@ -52,10 +52,12 @@ A single POSIX supervisor (`bin/temporal-launcher.sh`, started by DSM under `sc-
    - `temporal_aarch64-7.1_<ver>-<rev>.spk`
    - Verify before installing (see [Verifying a download](#verifying-a-download)).
 3. In DSM **Package Center → Manual Install**, select the SPK.
-4. In the install wizard, choose the **Data shared folder** (default `temporal`).
-   - If the shared folder does not exist, DSM creates it on the installation volume and grants `sc-temporal` read/write access.
-   - To use another volume, create the shared folder in Control Panel first and enter its name.
-   - The wizard share (`SHARE_PATH` in `/var/packages/temporal/etc/installer-variables`) is the sole source of the SQLite data directory.
+4. In the install wizard:
+   - Choose the **Data shared folder** (default `temporal`).
+     - If the shared folder does not exist, DSM creates it on the installation volume and grants `sc-temporal` read/write access.
+     - To use another volume, create the shared folder in Control Panel first and enter its name.
+     - The wizard share (`SHARE_PATH` in `/var/packages/temporal/etc/installer-variables`) is the sole source of the SQLite data directory.
+   - Optionally check **Enable Litestream continuous S3 backup (optional)** to configure continuous SQLite replication to an S3-compatible store (such as local Synology RustFS, Cloudflare R2, or AWS S3) directly in Step 2 of the wizard. Leave it unchecked to skip Step 2 cleanly.
 5. After installation, click **Temporal** in the DSM main menu or open `http://<NAS>:8233/`.
 
 ## Ports
@@ -113,7 +115,29 @@ LITESTREAM_ENABLED=false
 
 Litestream (`litestream` v0.5.21) is bundled and **disabled by default** (`LITESTREAM_ENABLED=false`).
 
-### Example: Replicating to local Synology RustFS (`synology-rustfs` on port 9200)
+### Option 1: Configure via the DSM Install / Upgrade Wizard (recommended)
+
+You can enable, update, or disable Litestream S3 backup directly during installation or anytime later via the **upgrade wizard** (reinstall the same SPK in Package Center → Manual Install):
+
+1. On Step 1 (**Temporal configuration**), check **Enable Litestream continuous S3 backup (optional)**.
+2. On Step 2 (**Litestream S3 backup**), enter your S3 settings:
+
+| Field | Local Synology RustFS (`synology-rustfs`) | Cloudflare R2 | AWS S3 |
+|---|---|---|---|
+| **S3 Endpoint URL** | `http://127.0.0.1:9200` | `https://<account>.r2.cloudflarestorage.com` | *(leave empty)* |
+| **S3 Bucket name** | `temporal-backup` *(must exist)* | `my-temporal-backups` | `my-temporal-backups` |
+| **Path prefix** | `temporal` *(or empty)* | `temporal` | `temporal` |
+| **S3 Region** | `us-east-1` | `auto` | `us-east-1` *(your region)* |
+| **Path-style S3 URLs** | Checked (`true`) | Unchecked or Checked | Unchecked (`false`) |
+| **S3 Access Key ID / Secret** | Your RustFS credentials | Your R2 API token keys | Your IAM keys |
+
+- The wizard generates `/var/packages/temporal/var/litestream.yml` for both `${SHARE_PATH}/temporal.db` and `${SHARE_PATH}/temporal_visibility.db`, updates `LITESTREAM_ENABLED=true` in `environment-variables`, and stores non-secret S3 fields in `litestream-wizard.conf` to pre-fill future upgrades.
+- Credentials are written to mode `600` files (`/var/packages/temporal/var/litestream_access_key` and `litestream_secret_key`, readable only by `sc-temporal`) and are **never** written to `litestream.yml`, `installer-variables`, or `environment-variables`.
+- On upgrades, leave the credential fields blank to keep existing keys. Unchecking **Enable Litestream** sets `LITESTREAM_ENABLED=false` while preserving `litestream.yml` and your key files so you can re-enable later without re-entering credentials.
+
+### Option 2: Manual / Advanced `litestream.yml` Setup
+
+For non-S3 replicas (such as local NAS folder replication) or custom Litestream options, edit `/var/packages/temporal/var/litestream.yml` manually (remove the `# Managed by Synology Temporal wizard` header if present).
 
 1. Create a bucket (e.g. `temporal-backup`) in RustFS (or AWS S3 / Cloudflare R2).
 2. Store credentials in `/var/packages/temporal/var/litestream.env` with mode `600` owned by `sc-temporal` (never put secrets directly in `litestream.yml` or `environment-variables`):
@@ -124,7 +148,7 @@ Litestream (`litestream` v0.5.21) is bundled and **disabled by default** (`LITES
    LITESTREAM_SECRET_ACCESS_KEY=<your-secret-key>
    EOF
    ```
-   *(Alternatively, store raw keys without trailing newlines in mode `600` files `litestream_access_key` and `litestream_secret_key` in `/var/packages/temporal/var/`.)*
+   *(Note: if wizard-managed `litestream_access_key` / `litestream_secret_key` files exist and are non-empty, they take precedence over `LITESTREAM_ACCESS_KEY_ID` / `LITESTREAM_SECRET_ACCESS_KEY` in `litestream.env`, while any other variables in `litestream.env` such as `HTTPS_PROXY` are still loaded.)*
 3. Edit `/var/packages/temporal/var/litestream.yml` and uncomment the replica blocks for both `${SHARE_PATH}/temporal.db` and `${SHARE_PATH}/temporal_visibility.db`:
    ```yaml
    dbs:
@@ -132,7 +156,7 @@ Litestream (`litestream` v0.5.21) is bundled and **disabled by default** (`LITES
        replica:
          type: s3
          bucket: temporal-backup
-         path: temporal.db
+         path: temporal/temporal.db
          region: us-east-1
          endpoint: http://127.0.0.1:9200
          force-path-style: true
@@ -141,28 +165,34 @@ Litestream (`litestream` v0.5.21) is bundled and **disabled by default** (`LITES
        replica:
          type: s3
          bucket: temporal-backup
-         path: temporal_visibility.db
+         path: temporal/temporal_visibility.db
          region: us-east-1
          endpoint: http://127.0.0.1:9200
          force-path-style: true
          sync-interval: 10s
    ```
 4. Set `LITESTREAM_ENABLED=true` in `/var/packages/temporal/var/environment-variables` and restart the Temporal package.
+   - If you run the upgrade wizard later with a custom hand-edited `litestream.yml`, leaving the S3 bucket blank keeps your custom file untouched; entering a bucket backs up your custom file to `litestream.yml.bak` before writing the wizard-managed config.
 
 To restore from backup (with the Temporal package stopped):
 
 ```sh
-sudo -u sc-temporal env $(cat /var/packages/temporal/var/litestream.env) \
+sudo -u sc-temporal env \
+  LITESTREAM_ACCESS_KEY_ID="$(sudo cat /var/packages/temporal/var/litestream_access_key)" \
+  LITESTREAM_SECRET_ACCESS_KEY="$(sudo cat /var/packages/temporal/var/litestream_secret_key)" \
   SHARE_PATH=/volume1/temporal \
   litestream restore -config /var/packages/temporal/var/litestream.yml /volume1/temporal/temporal.db
-sudo -u sc-temporal env $(cat /var/packages/temporal/var/litestream.env) \
+sudo -u sc-temporal env \
+  LITESTREAM_ACCESS_KEY_ID="$(sudo cat /var/packages/temporal/var/litestream_access_key)" \
+  LITESTREAM_SECRET_ACCESS_KEY="$(sudo cat /var/packages/temporal/var/litestream_secret_key)" \
   SHARE_PATH=/volume1/temporal \
   litestream restore -config /var/packages/temporal/var/litestream.yml /volume1/temporal/temporal_visibility.db
 ```
+*(If using `litestream.env` instead of wizard key files, substitute `env $(sudo cat /var/packages/temporal/var/litestream.env)`.)*
 
 ## Upgrade & Uninstall
 
-- **Upgrade**: manual install of a newer SPK launches `upgrade_uifile.sh` with the current shared folder pre-filled. Existing files in `/var/packages/temporal/var/` (`environment-variables`, `dynamicconfig.yaml`, `litestream.yml`, `litestream.env`) are preserved; new defaults are saved alongside as `*.new`. On start, `temporal-sql-tool update-schema` automatically applies any new versioned SQLite migrations.
+- **Upgrade**: manual install of a newer (or the same) SPK launches `upgrade_uifile.sh` with the current shared folder and non-secret Litestream S3 settings pre-filled (secrets are never pre-filled; leave blank to keep existing keys). Existing files in `/var/packages/temporal/var/` (`environment-variables`, `dynamicconfig.yaml`, `litestream.yml`, `litestream.env`, key files) are preserved; new defaults are saved alongside as `*.new`. On start, `temporal-sql-tool update-schema` automatically applies any new versioned SQLite migrations.
 - **Uninstall**:
   - **Uninstall only** (default): preserves `/var/packages/temporal/var` and `/var/packages/temporal/etc`.
   - **Delete all package data**: removes `/var/packages/temporal/var` and `/var/packages/temporal/etc` (including logs and `litestream.env`).
@@ -209,7 +239,7 @@ Downloads the release tarballs, verifies SHA256 against upstream checksums, rege
 
 ```sh
 # Build provenance attestation (GitHub CLI)
-gh attestation verify temporal_x64-7.1_1.33.0-1.spk -R preinpost/synology-temporal
+gh attestation verify temporal_x64-7.1_1.33.0-2.spk -R preinpost/synology-temporal
 
 # Checksums
 sha256sum -c SHA256SUMS --ignore-missing

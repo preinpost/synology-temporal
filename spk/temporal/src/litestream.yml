@@ -1,6 +1,12 @@
 # Litestream v0.5 configuration for Synology Temporal (disabled by default).
 #
-# To enable continuous SQLite replication:
+# Recommended setup:
+#   Enable and configure S3 backup directly in the DSM install or upgrade
+#   wizard (reinstall the same SPK to open the upgrade wizard). The wizard
+#   writes this file and stores S3 keys in mode 600 files
+#   (litestream_access_key / litestream_secret_key).
+#
+# Manual / advanced setup (e.g. local file replica or custom options):
 #   1. Uncomment ONE replica block per database below and adjust bucket/endpoint.
 #   2. Keep S3 credentials OUT of this file! Store them in:
 #        /var/packages/temporal/var/litestream.env   (chmod 600, owner sc-temporal)

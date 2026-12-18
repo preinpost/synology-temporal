@@ -1,6 +1,8 @@
 [
    {
       "step_title": "Temporal configuration",
+      "invalid_next_disabled_v2": true,
+      "deactivate_v2": "{ function findStepByTitle(w, t) { for (var i = 0; i < w.customuiIds.length; i++) { var s = w.getStep(w.customuiIds[i]); if (s && s.headline === t) { return s; } } return null; } var cur = arguments[0]; var w = cur.owner; var lsStep = findStepByTitle(w, \"Litestream S3 backup\"); var notesStep = findStepByTitle(w, \"Temporal - Notes\"); var cb = cur.getComponent(\"wizard_litestream_enable\"); var enabled = !!(cb && (cb.checked || cb.getValue() === true)); if (lsStep && notesStep) { cur.nextId = enabled ? lsStep.itemId : notesStep.itemId; } }",
       "items": [
          {
             "type": "textfield",
@@ -22,6 +24,133 @@
          },
          {
             "desc": "If you let the installer create the shared folder, it is created on the same volume where the package is installed. To use another volume, create the shared folder in DSM Control Panel first and enter its name above."
+         },
+         {
+            "type": "multiselect",
+            "desc": "Optional continuous SQLite backup to an S3-compatible object store (such as local Synology RustFS, Cloudflare R2, or AWS S3) via Litestream.",
+            "subitems": [
+               {
+                  "key": "wizard_litestream_enable",
+                  "desc": "Enable Litestream continuous S3 backup (optional)",
+                  "defaultValue": false
+               }
+            ]
+         }
+      ]
+   },
+   {
+      "step_title": "Litestream S3 backup",
+      "invalid_next_disabled_v2": true,
+      "activate_v2": "{ function findStepByTitle(w, t) { for (var i = 0; i < w.customuiIds.length; i++) { var s = w.getStep(w.customuiIds[i]); if (s && s.headline === t) { return s; } } return null; } var cur = arguments[0]; var w = cur.owner; var step1 = findStepByTitle(w, \"Temporal configuration\"); var notesStep = findStepByTitle(w, \"Temporal - Notes\"); var cb = step1 ? step1.getComponent(\"wizard_litestream_enable\") : null; var enabled = !!(cb && (cb.checked || cb.getValue() === true)); if (!enabled && step1 && notesStep) { w.goBack(step1.itemId); w.goNext(notesStep.itemId); } }",
+      "items": [
+         {
+            "type": "textfield",
+            "desc": "S3 Endpoint URL (optional — leave empty for standard AWS S3; e.g. http://127.0.0.1:9200 for local Synology RustFS, or https://<account>.r2.cloudflarestorage.com for Cloudflare R2).",
+            "subitems": [
+               {
+                  "key": "wizard_litestream_endpoint",
+                  "desc": "S3 Endpoint URL",
+                  "defaultValue": "",
+                  "emptyText": "http://127.0.0.1:9200 (leave empty for AWS S3)",
+                  "validator": {
+                     "allowBlank": true,
+                     "regex": {
+                        "expr": "/^(https?:\\/\\/[A-Za-z0-9._~:\\/@\\[\\]-]+)?$/",
+                        "errorText": "Leave empty for AWS S3, or enter a valid http:// or https:// URL without spaces or quotes."
+                     }
+                  }
+               }
+            ]
+         },
+         {
+            "type": "textfield",
+            "desc": "Target S3 bucket (must already exist), optional path prefix inside the bucket (produces <prefix>/temporal.db and <prefix>/temporal_visibility.db, or temporal.db and temporal_visibility.db if empty), and S3 region (use 'auto' for Cloudflare R2).",
+            "subitems": [
+               {
+                  "key": "wizard_litestream_bucket",
+                  "desc": "S3 Bucket name",
+                  "defaultValue": "",
+                  "emptyText": "temporal-backup",
+                  "validator": {
+                     "allowBlank": false,
+                     "regex": {
+                        "expr": "/^[A-Za-z0-9][A-Za-z0-9._-]{1,62}$/",
+                        "errorText": "Bucket name must be 2-63 characters using only letters, digits, '.', '_', and '-'."
+                     }
+                  }
+               },
+               {
+                  "key": "wizard_litestream_path",
+                  "desc": "Path prefix (optional)",
+                  "defaultValue": "temporal",
+                  "emptyText": "temporal",
+                  "validator": {
+                     "allowBlank": true,
+                     "regex": {
+                        "expr": "/^(?!.*\\.\\.)[A-Za-z0-9._\\/-]*$/",
+                        "errorText": "Path prefix may only contain letters, digits, '.', '_', '-', and '/' (no '..')."
+                     }
+                  }
+               },
+               {
+                  "key": "wizard_litestream_region",
+                  "desc": "S3 Region (optional)",
+                  "defaultValue": "us-east-1",
+                  "emptyText": "us-east-1",
+                  "validator": {
+                     "allowBlank": true,
+                     "regex": {
+                        "expr": "/^[A-Za-z0-9._-]*$/",
+                        "errorText": "Region may only contain letters, digits, '.', '_', and '-'."
+                     }
+                  }
+               }
+            ]
+         },
+         {
+            "type": "multiselect",
+            "subitems": [
+               {
+                  "key": "wizard_litestream_force_path_style",
+                  "desc": "Use path-style S3 URLs (required for RustFS / MinIO)",
+                  "defaultValue": true
+               }
+            ]
+         },
+         {
+            "type": "textfield",
+            "desc": "S3 credentials are stored in mode 600 files readable only by sc-temporal (never written to litestream.yml or installer-variables).",
+            "subitems": [
+               {
+                  "key": "wizard_litestream_access_key",
+                  "desc": "S3 Access Key ID",
+                  "defaultValue": "",
+                  "validator": {
+                     "allowBlank": false,
+                     "regex": {
+                        "expr": "/^[^\\s]+$/",
+                        "errorText": "Access Key ID cannot contain whitespace."
+                     }
+                  }
+               }
+            ]
+         },
+         {
+            "type": "password",
+            "subitems": [
+               {
+                  "key": "wizard_litestream_secret_key",
+                  "desc": "S3 Secret Access Key",
+                  "defaultValue": "",
+                  "validator": {
+                     "allowBlank": false,
+                     "regex": {
+                        "expr": "/^[^\\s]+$/",
+                        "errorText": "Secret Access Key cannot contain whitespace."
+                     }
+                  }
+               }
+            ]
          }
       ]
    },
@@ -32,7 +161,7 @@
             "desc": "Default ports: gRPC frontend 7233, HTTP API 7243, Web UI 8233. The 'default' namespace is created automatically on first start."
          },
          {
-            "desc": "Settings can be changed in /var/packages/temporal/var/environment-variables (restart the package afterwards). Optional Litestream continuous SQLite backup is disabled by default and configured in /var/packages/temporal/var/litestream.yml."
+            "desc": "Settings can be changed in /var/packages/temporal/var/environment-variables (restart the package afterwards). Litestream S3 backup can be enabled or updated anytime via the upgrade wizard (reinstall the same SPK) or manually in /var/packages/temporal/var/."
          },
          {
             "desc": "This is an unofficial package that is not provided by Synology, SynoCommunity, Temporal Technologies, or Litestream."

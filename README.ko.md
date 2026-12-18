@@ -52,9 +52,11 @@
    - `temporal_aarch64-7.1_<ver>-<rev>.spk`
    - 설치 전 [다운로드 검증](#다운로드-검증)을 권장합니다.
 3. DSM **패키지 센터 → 수동 설치**에서 SPK를 선택합니다.
-4. 설치 위저드에서 **데이터 공유 폴더** 이름을 입력합니다(기본값 `temporal`).
-   - 공유 폴더가 없으면 패키지 설치 볼륨에 자동 생성되고 `sc-temporal`에 읽기/쓰기 권한이 부여됩니다.
-   - 다른 볼륨을 쓰려면 제어판에서 공유 폴더를 먼저 만든 뒤 그 이름을 입력하세요.
+4. 설치 위저드에서 다음을 설정합니다:
+   - **데이터 공유 폴더** 이름을 입력합니다(기본값 `temporal`).
+     - 공유 폴더가 없으면 패키지 설치 볼륨에 자동 생성되고 `sc-temporal`에 읽기/쓰기 권한이 부여됩니다.
+     - 다른 볼륨을 쓰려면 제어판에서 공유 폴더를 먼저 만든 뒤 그 이름을 입력하세요.
+   - 선택적으로 **Enable Litestream continuous S3 backup (optional)** 체크박스를 켜면 2단계에서 S3 호환 저장소(로컬 Synology RustFS, Cloudflare R2, AWS S3 등) 실시간 백업을 바로 설정할 수 있습니다. 체크하지 않으면 2단계를 건너뜁니다.
 5. 설치 후 DSM 메인 메뉴의 **Temporal** 아이콘을 클릭하거나 `http://<NAS>:8233/`으로 접속합니다.
 
 ## 포트
@@ -90,7 +92,29 @@ curl -s http://<NAS>:7243/api/v1/namespaces/default
 
 Litestream(`v0.5.21`)은 기본 비활성화(`LITESTREAM_ENABLED=false`) 상태입니다.
 
-### 예시: 로컬 Synology RustFS(`synology-rustfs`, 포트 9200)로 복제하기
+### 방법 1: DSM 설치 / 업그레이드 위저드에서 설정 (권장)
+
+최초 설치 시 또는 언제든 **업그레이드 위저드**(패키지 센터 → 수동 설치에서 같은 SPK 재설치)로 Litestream S3 백업을 켜거나 변경/비활성화할 수 있습니다.
+
+1. 1단계(**Temporal configuration**)에서 **Enable Litestream continuous S3 backup (optional)**을 체크합니다.
+2. 2단계(**Litestream S3 backup**)에서 S3 정보를 입력합니다:
+
+| 항목 | 로컬 Synology RustFS (`synology-rustfs`) | Cloudflare R2 | AWS S3 |
+|---|---|---|---|
+| **S3 Endpoint URL** | `http://127.0.0.1:9200` | `https://<account>.r2.cloudflarestorage.com` | *(비워 둠)* |
+| **S3 Bucket name** | `temporal-backup` *(사전 생성 필요)* | `my-temporal-backups` | `my-temporal-backups` |
+| **Path prefix** | `temporal` *(또는 비워 둠)* | `temporal` | `temporal` |
+| **S3 Region** | `us-east-1` | `auto` | `us-east-1` *(사용 리전)* |
+| **Path-style S3 URLs** | 체크 (`true`) | 선택 | 체크 해제 (`false`) |
+| **S3 Access Key ID / Secret** | RustFS 자격 증명 | R2 API 토큰 키 | IAM 액세스 키 |
+
+- 위저드가 `${SHARE_PATH}/temporal.db`와 `${SHARE_PATH}/temporal_visibility.db` 모두를 복제하는 `/var/packages/temporal/var/litestream.yml`을 생성하고, `environment-variables`의 `LITESTREAM_ENABLED=true`를 갱신하며, 비밀이 아닌 S3 설정만 `litestream-wizard.conf`에 저장해 다음 업그레이드 시 미리 채워 줍니다.
+- 자격 증명은 `sc-temporal`만 읽을 수 있는 권한 `600` 파일(`/var/packages/temporal/var/litestream_access_key`, `litestream_secret_key`)에 저장되며 `litestream.yml`, `installer-variables`, `environment-variables`에는 절대 기록되지 않습니다.
+- 업그레이드 시 키 입력란을 비워 두면 기존 키가 그대로 유지됩니다. 백업 체크를 해제하면 `litestream.yml`과 키 파일은 보존한 채 `LITESTREAM_ENABLED=false`로만 전환됩니다.
+
+### 방법 2: 수동 / 고급 `litestream.yml` 설정
+
+로컬 NAS 폴더 복제(`type: file`)나 고급 옵션을 직접 관리하려면 `/var/packages/temporal/var/litestream.yml`을 직접 수정하세요(위저드 생성 헤더 `# Managed by Synology Temporal wizard`를 제거).
 
 1. RustFS(또는 AWS S3 / Cloudflare R2)에 버킷(예: `temporal-backup`)을 생성합니다.
 2. 자격 증명을 `/var/packages/temporal/var/litestream.env`에 권한 `600`, 소유자 `sc-temporal`로 저장합니다(비밀 키를 `litestream.yml`이나 `environment-variables`에 넣지 마세요).
@@ -101,14 +125,16 @@ Litestream(`v0.5.21`)은 기본 비활성화(`LITESTREAM_ENABLED=false`) 상태�
    LITESTREAM_SECRET_ACCESS_KEY=<your-secret-key>
    EOF
    ```
-3. `/var/packages/temporal/var/litestream.yml`에서 `${SHARE_PATH}/temporal.db`와 `${SHARE_PATH}/temporal_visibility.db`의 RustFS S3 예시(`endpoint: http://127.0.0.1:9200`, `force-path-style: true`) 주석을 해제합니다.
+   *(참고: 위저드로 생성된 `litestream_access_key`/`litestream_secret_key` 파일이 비어 있지 않으면 `litestream.env`의 키보다 우선 적용됩니다.)*
+3. `/var/packages/temporal/var/litestream.yml`에서 `${SHARE_PATH}/temporal.db`와 `${SHARE_PATH}/temporal_visibility.db`의 복제 블록 주석을 해제합니다.
 4. `/var/packages/temporal/var/environment-variables`에서 `LITESTREAM_ENABLED=true`로 바꾸고 패키지를 재시작합니다.
+   - 수동 편집한 `litestream.yml`이 있는 상태에서 업그레이드 위저드를 실행할 때 버킷 이름을 비워 두면 기존 파일이 유지되며, 새 버킷을 입력하면 기존 파일은 `litestream.yml.bak`으로 백업됩니다.
 
 복구 시에는 패키지를 중지한 뒤 `litestream restore`로 두 DB를 복원합니다.
 
 ## 업그레이드 및 삭제
 
-- **업그레이드**: 새 SPK 수동 설치 시 기존 공유 폴더가 미리 채워진 업그레이드 위저드가 표시됩니다. `/var/packages/temporal/var/`의 기존 설정(`environment-variables`, `dynamicconfig.yaml`, `litestream.yml`, `litestream.env`)은 보존되며, 새 기본값은 `*.new` 파일로 옆에 저장됩니다. 시작 시 `temporal-sql-tool update-schema`가 새 SQLite 마이그레이션을 자동 적용합니다.
+- **업그레이드**: 새 SPK(또는 같은 SPK) 수동 설치 시 기존 공유 폴더와 비밀이 아닌 Litestream S3 설정이 미리 채워진 업그레이드 위저드가 표시됩니다(비밀 키는 채워지지 않으며 비워 두면 유지됩니다). `/var/packages/temporal/var/`의 기존 설정(`environment-variables`, `dynamicconfig.yaml`, `litestream.yml`, `litestream.env`, 키 파일)은 보존되며, 새 기본값은 `*.new` 파일로 옆에 저장됩니다. 시작 시 `temporal-sql-tool update-schema`가 새 SQLite 마이그레이션을 자동 적용합니다.
 - **삭제**:
   - **삭제만 하기**(기본): `/var/packages/temporal/var` 및 `/var/packages/temporal/etc` 유지.
   - **패키지 데이터 모두 삭제**: 위 두 디렉터리(로그, `litestream.env` 포함) 삭제.
@@ -142,7 +168,7 @@ upstream 버전 업데이트:
 ### 다운로드 검증
 
 ```sh
-gh attestation verify temporal_x64-7.1_1.33.0-1.spk -R preinpost/synology-temporal
+gh attestation verify temporal_x64-7.1_1.33.0-2.spk -R preinpost/synology-temporal
 sha256sum -c SHA256SUMS --ignore-missing
 ```
 

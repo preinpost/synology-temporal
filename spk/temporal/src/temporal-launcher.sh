@@ -458,25 +458,30 @@ start_litestream ()
       return 1
    fi
 
-   if [ -f "${LITESTREAM_ENV_FILE}" ]; then
-      _mode="$(ls -ld "${LITESTREAM_ENV_FILE}" 2>/dev/null | awk '{print $1}')"
-      case "${_mode}" in
-         ????r*|???????r*)
-            log "WARNING: ${LITESTREAM_ENV_FILE} is readable by group/others (${_mode}); recommend chmod 600."
-            ;;
-      esac
-   fi
+   _ak_file="${SYNOPKG_PKGVAR}/litestream_access_key"
+   _sk_file="${SYNOPKG_PKGVAR}/litestream_secret_key"
+
+   for _sec_file in "${LITESTREAM_ENV_FILE}" "${_ak_file}" "${_sk_file}"; do
+      if [ -f "${_sec_file}" ]; then
+         _mode="$(ls -ld "${_sec_file}" 2>/dev/null | awk '{print $1}')"
+         case "${_mode}" in
+            ????r*|???????r*)
+               log "WARNING: ${_sec_file} is readable by group/others (${_mode}); recommend chmod 600."
+               ;;
+         esac
+      fi
+   done
 
    log "Starting litestream replicate (${LITESTREAM_CONFIG})..."
    (
+      # 1. Load optional litestream.env (preserves manual setup & extra env vars)
       load_env_file "${LITESTREAM_ENV_FILE}"
-      _ak_file="${SYNOPKG_PKGVAR}/litestream_access_key"
-      _sk_file="${SYNOPKG_PKGVAR}/litestream_secret_key"
-      if [ -z "${LITESTREAM_ACCESS_KEY_ID:-}" ] && [ -r "${_ak_file}" ]; then
+      # 2. Load wizard-managed mode 600 key files when non-empty (overrides S3 keys)
+      if [ -r "${_ak_file}" ] && [ -s "${_ak_file}" ]; then
          LITESTREAM_ACCESS_KEY_ID="$(tr -d '\r\n' < "${_ak_file}")"
          export LITESTREAM_ACCESS_KEY_ID
       fi
-      if [ -z "${LITESTREAM_SECRET_ACCESS_KEY:-}" ] && [ -r "${_sk_file}" ]; then
+      if [ -r "${_sk_file}" ] && [ -s "${_sk_file}" ]; then
          LITESTREAM_SECRET_ACCESS_KEY="$(tr -d '\r\n' < "${_sk_file}")"
          export LITESTREAM_SECRET_ACCESS_KEY
       fi
