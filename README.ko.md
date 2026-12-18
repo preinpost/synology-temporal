@@ -47,7 +47,7 @@
 > 이 SPK는 Synology 패키지 센터 공식 패키지가 아니며 서명되어 있지 않습니다. 저장소의 소스(`spk/temporal/src/service-setup.sh`, `spk/temporal/src/temporal-launcher.sh`, 위저드)를 검토했거나 직접 빌드한 SPK만 설치하세요. 서비스는 root가 아닌 `sc-temporal` 계정으로 실행됩니다.
 
 1. 제어판 → 정보 센터 또는 SSH(`uname -m`)로 NAS 아키텍처를 확인합니다(`x86_64` → `x64`, `aarch64` → `aarch64`).
-2. Releases(또는 직접 빌드한 `dist/`)에서 맞는 SPK를 받습니다.
+2. [Releases 페이지](https://github.com/preinpost/synology-temporal/releases)(또는 직접 빌드한 `dist/`)에서 맞는 SPK를 받습니다.
    - `temporal_x64-7.1_<ver>-<rev>.spk`
    - `temporal_aarch64-7.1_<ver>-<rev>.spk`
    - 설치 전 [다운로드 검증](#다운로드-검증)을 권장합니다.
@@ -124,7 +124,7 @@ Litestream(`v0.5.21`)은 기본 비활성화(`LITESTREAM_ENABLED=false`) 상태�
 ## 빌드 방법
 
 ```sh
-git clone --recurse-submodules <this-repo> synology-temporal
+git clone --recurse-submodules https://github.com/preinpost/synology-temporal.git synology-temporal
 cd synology-temporal
 
 ./scripts/build.sh            # x64 + aarch64
@@ -142,7 +142,7 @@ upstream 버전 업데이트:
 ### 다운로드 검증
 
 ```sh
-gh attestation verify temporal_x64-7.1_1.33.0-1.spk -R <owner>/synology-temporal
+gh attestation verify temporal_x64-7.1_1.33.0-1.spk -R preinpost/synology-temporal
 sha256sum -c SHA256SUMS --ignore-missing
 ```
 

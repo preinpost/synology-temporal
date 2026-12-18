@@ -51,7 +51,7 @@ verify_and_append_digest() {
    _name="$(basename "${_file}")"
    _s256="$(sha256 "${_file}")"
    if [ -n "${_checksums}" ]; then
-      if ! grep -q "^${_s256}[[:space:]]\+\*\?${_name}\$" "${_checksums}"; then
+      if ! awk -v h="${_s256}" -v n="${_name}" '{ sub(/\r$/, "") } $1 == h && ($2 == n || $2 == "*" n) { f = 1 } END { exit !f }' "${_checksums}"; then
          echo "SHA256 mismatch with upstream checksums for ${_name}" >&2
          exit 1
       fi

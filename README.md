@@ -47,7 +47,7 @@ A single POSIX supervisor (`bin/temporal-launcher.sh`, started by DSM under `sc-
 > This SPK does not come from the Synology Package Center repository and is not signed. Only install it if you have reviewed the sources in this repository (`spk/temporal/src/service-setup.sh`, `spk/temporal/src/temporal-launcher.sh`, wizards) or built the SPK yourself. The service runs as `sc-temporal`, not as root.
 
 1. Check your NAS architecture via Control Panel → Info Center or `uname -m` over SSH (`x86_64` → `x64`, `aarch64` → `aarch64`).
-2. Download the matching SPK from Releases (or `dist/` if built locally):
+2. Download the matching SPK from the [Releases page](https://github.com/preinpost/synology-temporal/releases) (or `dist/` if built locally):
    - `temporal_x64-7.1_<ver>-<rev>.spk`
    - `temporal_aarch64-7.1_<ver>-<rev>.spk`
    - Verify before installing (see [Verifying a download](#verifying-a-download)).
@@ -185,7 +185,7 @@ sudo -u sc-temporal env $(cat /var/packages/temporal/var/litestream.env) \
 ### Local build
 
 ```sh
-git clone --recurse-submodules <this-repo> synology-temporal
+git clone --recurse-submodules https://github.com/preinpost/synology-temporal.git synology-temporal
 cd synology-temporal
 # or if already cloned: git submodule update --init --depth 1
 
@@ -209,7 +209,7 @@ Downloads the release tarballs, verifies SHA256 against upstream checksums, rege
 
 ```sh
 # Build provenance attestation (GitHub CLI)
-gh attestation verify temporal_x64-7.1_1.33.0-1.spk -R <owner>/synology-temporal
+gh attestation verify temporal_x64-7.1_1.33.0-1.spk -R preinpost/synology-temporal
 
 # Checksums
 sha256sum -c SHA256SUMS --ignore-missing
