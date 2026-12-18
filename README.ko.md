@@ -23,7 +23,7 @@
 | 최소 DSM | 7.1 (`os_min_ver="7.1-42661"`) |
 | 지원 아키텍처 | `x64`(Intel/AMD 64비트), `aarch64`(ARMv8: rtd1296, rtd1619b, armada37xx) |
 | 서비스 계정 | `sc-temporal` (DSM 7 패키지 전용 사용자) |
-| CLI 심볼릭 링크 (`/usr/local/bin`) | `temporal`, `tdbg`, `temporal-sql-tool`, `litestream`, `temporal-litestream-test` |
+| CLI 심볼릭 링크 (`/usr/local/bin`) | `temporal`, `tdbg`, `temporal-sql-tool`, `litestream`, `temporal-litestream-test`, `temporal-token` |
 
 ## 아키텍처
 
@@ -36,8 +36,9 @@
    - 재시작 또는 Temporal 업그레이드 시 `temporal-sql-tool update-schema`를 멱등(idempotent)하게 실행하여 버전별 마이그레이션(`versioned/`)을 안전하게 적용합니다(`connectAttributes.setup: true`에만 의존하지 않습니다).
 2. **런타임 설정 생성**: `${SYNOPKG_PKGVAR}/environment-variables`와 `SHARE_PATH`로부터 `${SYNOPKG_PKGVAR}/run/temporal.yaml` 및 `ui-server.yaml`을 생성합니다(또는 `TEMPORAL_CUSTOM_CONFIG` / `TEMPORAL_UI_CUSTOM_CONFIG`로 사용자 정의 YAML 사용 가능).
    - Frontend는 `0.0.0.0`(gRPC `7233`, HTTP `7243`)에 바인딩하고, 단일 노드 내부 서비스(`matching`, `history`, `worker`, membership)는 `127.0.0.1`에 유지합니다.
+   - `TEMPORAL_AUTH_MODE=jwt`일 때는 `--allow-no-auth` 없이 Temporal 기본(`default`) JWT authorizer/claimMapper로 기동하며, 루프백 전용 `internal-frontend`(`127.0.0.1:7236`, membership `6936`)를 함께 열어 부트스트랩과 웹 UI가 API 키 없이 로컬에서 정상 동작합니다.
 3. **`default` 네임스페이스 자동 생성**: `temporal-server` 시작 후 gRPC 준비 상태(`temporal operator cluster health`)를 확인하고 `default` 네임스페이스가 없으면 자동 생성합니다(기본 보존 기간 `72h`, 재시작 시 멱등).
-4. **웹 UI**: `ui-server`를 `0.0.0.0:8233`에서 실행해 `127.0.0.1:7233`으로 연결합니다.
+4. **웹 UI**: `ui-server`를 `0.0.0.0:8233`에서 실행해 `127.0.0.1:7233`(또는 `TEMPORAL_AUTH_MODE=jwt` 및 `TEMPORAL_UI_USE_INTERNAL_FRONTEND=true`일 때 `127.0.0.1:7236` 루프백 `internal-frontend`)으로 연결합니다.
 5. **선택형 Litestream 백업**: `LITESTREAM_ENABLED=true`일 때만 격리된 서브셸에서 `litestream replicate`를 실행합니다. 자격 증명은 `${SYNOPKG_PKGVAR}/litestream.env`(또는 권한 600 키 파일)에서만 읽어 `temporal-server`나 `ui-server` 환경변수로 노출되지 않습니다.
 6. **프로세스 감시 및 정상 종료**: 핵심 자식 프로세스가 예기치 않게 종료되면 나머지도 정리한 뒤 비정상 종료 코드를 반환해 DSM이 중지 상태로 인식합니다. `SIGTERM`/`SIGINT` 수신 시 `ui-server` → `temporal-server` → `litestream` 역순으로 종료해 마지막 SQLite WAL 프레임까지 안전하게 복제합니다.
 
@@ -56,7 +57,8 @@
    - **데이터 공유 폴더** 이름을 입력합니다(기본값 `temporal`).
      - 공유 폴더가 없으면 패키지 설치 볼륨에 자동 생성되고 `sc-temporal`에 읽기/쓰기 권한이 부여됩니다.
      - 다른 볼륨을 쓰려면 제어판에서 공유 폴더를 먼저 만든 뒤 그 이름을 입력하세요.
-   - 선택적으로 **Enable Litestream continuous S3 backup (optional)** 체크박스를 켜면 2단계에서 S3 호환 저장소(로컬 Synology RustFS, Cloudflare R2, AWS S3 등) 실시간 백업을 바로 설정할 수 있습니다. 체크하지 않으면 2단계를 건너뜁니다.
+   - 선택적으로 **Enable JWT API key authentication for gRPC/HTTP**을 체크하면 SSH 없이 RS256 Bearer JWT 인증을 활성화하고 초기 `temporal-api-key.txt`를 공유 폴더로 바로 발급받을 수 있습니다.
+   - 선택적으로 **Enable Litestream continuous S3 backup (optional)** 체크박스를 켜면 S3 호환 저장소(로컬 Synology RustFS, Cloudflare R2, AWS S3 등) 실시간 백업을 설정할 수 있습니다. 체크하지 않은 단계는 자동으로 건너뜁니다.
 5. 설치 후 DSM 메인 메뉴의 **Temporal** 아이콘을 클릭하거나 `http://<NAS>:8233/`으로 접속합니다.
 
 ## 포트
@@ -87,6 +89,101 @@ curl -s http://<NAS>:7243/api/v1/namespaces/default
 - **로그**:
   - 서비스 로그: `/var/packages/temporal/var/temporal.log`
   - 설치 로그: `/var/log/packages/temporal.log`
+
+## 선택형 JWT API 키 인증 (SSH 없이 설정)
+
+JWT 인증은 LAN 환경에서 바로 쓸 수 있도록 **기본 비활성화**(`TEMPORAL_AUTH_MODE=none`)되어 있으며, 설치/업그레이드 위저드를 통해 **SSH 없이** 언제든 활성화, 키 순환(회전), 비활성화할 수 있습니다.
+
+### DSM File Station으로 API 키 발급 및 확인 (SSH 불필요)
+
+1. 최초 설치 시 또는 언제든 **패키지 센터 → 수동 설치**로 같은 SPK를 재설치(업그레이드 위저드)하여 1단계에서 **Enable JWT API key authentication for gRPC/HTTP**을 체크합니다.
+2. 2단계(**JWT API key authentication**)에서 옵션을 선택합니다:
+   - **API key lifetime**: 기본 `365d` (`<숫자>[dhms]` 형식, 예: `30d`, `365d`, `3650d`, `24h`).
+   - **Permission scope**:
+     - `Default namespace admin (default:admin)` *(권장)* — `default` 네임스페이스 전체 권한.
+     - `Full cluster admin (temporal-system:admin)` — 모든 네임스페이스 및 클러스터 운영 API 전체 권한.
+   - **External JWKS URL (optional)**: 비워 두면 NAS의 `/var/packages/temporal/var/jwt/`에 로컬 RSA-2048 서명 키(`private-key.pem` 권한 `0600`, `sc-temporal` 소유, `jwks.json`, `kid`)가 자동 생성됩니다.
+3. **DSM File Station**에서 선택한 공유 폴더(기본 `temporal`)를 열어 `temporal-api-key.txt`를 확인합니다.
+4. JWT 토큰을 워커/클라이언트의 `TEMPORAL_API_KEY`로 복사한 뒤 **File Station에서 `temporal-api-key.txt`를 삭제**하세요.
+   - `temporal-api-key.txt`를 삭제해도 토큰은 폐기되지 않습니다.
+   - 이후 일반 업그레이드 시에는 기존 서명 키가 유지되며 삭제한 `temporal-api-key.txt`를 다시 생성하지 않습니다.
+
+### 키 순환(회전) 및 기존 토큰 폐기 (SSH 불필요)
+
+기존 토큰을 모두 폐기하고 새 토큰을 발급하려면:
+
+1. **패키지 센터 → 수동 설치**로 같은 SPK를 재설치(업그레이드 위저드)합니다.
+2. **Enable JWT API key authentication**을 체크된 상태로 유지합니다.
+3. 2단계에서 **Rotate signing key and issue a new temporal-api-key.txt (revokes all existing tokens)**을 체크합니다.
+4. File Station의 새 `temporal-api-key.txt`에서 토큰을 복사하고 파일을 삭제합니다. 이전 키로 서명된 모든 토큰은 즉시 거부(`PermissionDenied` / `403`)됩니다.
+
+업그레이드 시 **Enable JWT API key authentication** 체크를 해제하면 `/var/packages/temporal/var/jwt/`의 키를 삭제하지 않고 `TEMPORAL_AUTH_MODE=none`으로만 전환되므로 나중에 안전하게 다시 켤 수 있습니다.
+
+### 웹 UI 동작 및 외부 노출 시 TLS 권장 사항
+
+- **웹 UI(`8233`)**: `TEMPORAL_AUTH_MODE=jwt` 및 `TEMPORAL_UI_USE_INTERNAL_FRONTEND=true`(기본값)일 때 `temporal-server`가 루프백 전용 `internal-frontend`(`127.0.0.1:7236`, membership `6936`)를 함께 실행하고 `ui-server`가 여기에 연결하므로, 외부 gRPC(`7233`)와 HTTP(`7243`)는 JWT를 강제하면서도 LAN 내 DSM 웹 UI는 별도 토큰 없이 그대로 사용할 수 있습니다.
+- **외부 노출 시 반드시 TLS 사용**: JWT는 베어러 토큰(Bearer Token)입니다. 평문 포트 `7233`/`7243`을 인터넷에 직접 열지 말고, **Cloudflare Tunnel(gRPC / HTTP2)** 또는 **DSM 제어판 → 로그인 포털 → 역방향 프록시(HTTPS)** 뒤에서만 노출하세요.
+
+### 워커, SDK 및 CLI 연결 예시
+
+Temporal CLI (외부에서는 TLS 경유 권장; `temporal` CLI는 `--api-key` 사용 시 TLS를 자동 활성화하므로 평문 LAN 테스트 시 `--tls=false` 필요):
+
+```sh
+export TEMPORAL_API_KEY="<복사한-JWT-토큰>"
+# TLS 경유 (외부 접속 권장):
+temporal workflow list --address temporal.example.com:443 --api-key "$TEMPORAL_API_KEY"
+# 평문 LAN 테스트:
+temporal workflow list --address <NAS>:7233 --tls=false --api-key "$TEMPORAL_API_KEY"
+```
+
+Temporal HTTP API (포트 `7243`):
+
+```sh
+curl -H "Authorization: Bearer $TEMPORAL_API_KEY" http://<NAS>:7243/api/v1/namespaces/default
+```
+
+Temporal SDK (Python / TypeScript — 외부에서는 TLS와 함께 `apiKey` 전달):
+
+```python
+from temporalio.client import Client
+import os
+
+client = await Client.connect(
+    "temporal.example.com:443",
+    namespace="default",
+    api_key=os.environ["TEMPORAL_API_KEY"],
+    tls=True,
+)
+```
+
+### 외부 JWKS URL (OIDC / IdP 연동)
+
+외부 IdP(Auth0, Keycloak, Dex, Authelia 등)에서 발급한 JWT를 사용하려면 위저드의 **External JWKS URL**에 `https://.../.well-known/jwks.json`을 입력하거나 `environment-variables`의 `TEMPORAL_JWT_JWKS_URIS`에 쉼표로 구분된 URI를 지정하세요. 토큰에는 `sub`와 Temporal 기본 권한 형식(`default:admin`, `<namespace>:write`, `<namespace>:worker`, `<namespace>:read`, `temporal-system:admin`)의 `permissions` 클레임이 포함되어야 합니다.
+
+### 선택형 `temporal-token` SSH CLI
+
+SSH에서 세분화된 권한/만료 기간의 토큰을 직접 발급하거나 키를 회전하려면 내장 순수 POSIX `temporal-token` 명령을 사용할 수 있습니다(`/usr/bin/openssl`만 필요, `xxd`/`jq`/`python3` 불필요):
+
+```sh
+# 활성 키 ID, JWKS 경로, 개인 키 권한 확인
+sudo -u sc-temporal temporal-token status
+
+# 특정 네임스페이스 워커용 토큰 발급
+sudo -u sc-temporal temporal-token create \
+  --sub "my-worker" \
+  --perm "default:write" \
+  --perm "default:worker" \
+  --ttl 90d
+
+# 전체 클러스터 관리자 토큰 발급
+sudo -u sc-temporal temporal-token create \
+  --sub "cluster-admin" \
+  --perm "temporal-system:admin" \
+  --ttl 30d
+
+# 서명 키 회전 및 새 토큰 출력 (JWKS 갱신 또는 패키지 재시작 후 기존 토큰 폐기)
+sudo -u sc-temporal temporal-token rotate --emit --perm "default:admin" --ttl 365d
+```
 
 ## 선택형 Litestream 실시간 백업 (S3 / R2 / Synology RustFS)
 
@@ -146,7 +243,7 @@ sudo -u sc-temporal temporal-litestream-test
 
 ## 업그레이드 및 삭제
 
-- **업그레이드**: 새 SPK(또는 같은 SPK) 수동 설치 시 기존 공유 폴더와 비밀이 아닌 Litestream S3 설정이 미리 채워진 업그레이드 위저드가 표시됩니다(비밀 키는 채워지지 않으며 비워 두면 유지됩니다). `/var/packages/temporal/var/`의 기존 설정(`environment-variables`, `dynamicconfig.yaml`, `litestream.yml`, `litestream.env`, 키 파일)은 보존되며, 새 기본값은 `*.new` 파일로 옆에 저장됩니다. 시작 시 `temporal-sql-tool update-schema`가 새 SQLite 마이그레이션을 자동 적용합니다.
+- **업그레이드**: 새 SPK(또는 같은 SPK) 수동 설치 시 기존 공유 폴더와 비밀이 아닌 JWT 및 Litestream S3 설정이 미리 채워진 업그레이드 위저드가 표시됩니다(비밀 키 및 서명 키는 채워지지 않으며, 키 회전 체크박스를 켜지 않으면 기존 JWT 키가 유지되고 `temporal-api-key.txt`를 재생성하지 않습니다). `/var/packages/temporal/var/`의 기존 설정(`environment-variables`, `dynamicconfig.yaml`, `jwt/`, `litestream.yml`, `litestream.env`, 키 파일)은 보존되며, 새 기본값은 `*.new` 파일로 옆에 저장됩니다. 시작 시 `temporal-sql-tool update-schema`가 새 SQLite 마이그레이션을 자동 적용합니다.
 - **삭제**:
   - **삭제만 하기**(기본): `/var/packages/temporal/var` 및 `/var/packages/temporal/etc` 유지.
   - **패키지 데이터 모두 삭제**: 위 두 디렉터리(로그, `litestream.env` 포함) 삭제.
@@ -156,7 +253,7 @@ sudo -u sc-temporal temporal-litestream-test
 
 - **DSM 7.1 이상, 64비트(`x64`, `aarch64`) 전용**입니다.
 - **단일 노드 SQLite**: 홈랩/NAS 및 중소규모 워크로드에 적합합니다. 대규모 멀티노드 클러스터에는 PostgreSQL/MySQL을 권장합니다.
-- **기본 TLS/인증 미적용**: `--allow-no-auth`로 실행됩니다. 외부 공개 시 DSM 리버스 프록시 또는 Tailscale/WireGuard 등 사설망을 사용하세요.
+- **내장 TLS 없음 (JWT 인증 선택 가능)**: 기본값은 `--allow-no-auth`입니다. 외부 워커 연동 시 위저드에서 JWT API 키 인증을 켜고, 외부 공개 포트(`7233`/`7243`/`8233`)는 반드시 Cloudflare Tunnel, DSM 역방향 프록시(HTTPS), 또는 Tailscale/WireGuard 뒤에서 사용하세요.
 - **패키지 아이콘**: `scripts/make-icon.py`로 생성한 자체 아트워크이며 Temporal 공식 로고가 아닙니다.
 
 ## 빌드 방법
@@ -180,7 +277,7 @@ upstream 버전 업데이트:
 ### 다운로드 검증
 
 ```sh
-gh attestation verify temporal_x64-7.1_1.33.0-3.spk -R preinpost/synology-temporal
+gh attestation verify temporal_x64-7.1_1.33.0-4.spk -R preinpost/synology-temporal
 sha256sum -c SHA256SUMS --ignore-missing
 ```
 

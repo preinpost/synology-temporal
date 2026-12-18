@@ -22,6 +22,18 @@ TEMPORAL_HTTP_PORT=7243
 # Internal single-node service/membership bind address (keep loopback for NAS)
 TEMPORAL_INTERNAL_IP=127.0.0.1
 
+# Optional JWT API key authentication for gRPC (7233) & HTTP (7243).
+# Values: none (default, --allow-no-auth) | jwt (enforces RS256/ES256 Bearer JWT)
+# Can be enabled, disabled, or rotated anytime via the DSM install/upgrade wizard.
+TEMPORAL_AUTH_MODE=none
+# Loopback-only internal-frontend port used by Web UI and startup bootstrap when JWT is enabled
+TEMPORAL_INTERNAL_FRONTEND_PORT=7236
+TEMPORAL_UI_USE_INTERNAL_FRONTEND=true
+# Optional comma-separated external https:// JWKS URIs; leave unset/empty to use
+# the local NAS key at file:///var/packages/temporal/var/jwt/jwks.json
+#TEMPORAL_JWT_JWKS_URIS=
+TEMPORAL_JWT_REFRESH_INTERVAL=1m
+
 # Temporal Web UI
 TEMPORAL_UI_BIND_IP=0.0.0.0
 TEMPORAL_UI_PORT=8233

@@ -5,6 +5,11 @@
 INST_ETC="${INST_ETC:-/var/packages/${SYNOPKG_PKGNAME}/etc}"
 INST_VARIABLES="${INST_ETC}/installer-variables"
 ENV_VARIABLES="${SYNOPKG_PKGVAR}/environment-variables"
+JWT_WIZARD_CONF="${SYNOPKG_PKGVAR}/jwt-wizard.conf"
+JWT_DIR="${SYNOPKG_PKGVAR}/jwt"
+JWT_PRIVATE_KEY_FILE="${JWT_DIR}/private-key.pem"
+JWT_KID_FILE="${JWT_DIR}/kid"
+JWT_JWKS_FILE="${JWT_DIR}/jwks.json"
 LITESTREAM_CONFIG="${SYNOPKG_PKGVAR}/litestream.yml"
 LITESTREAM_WIZARD_CONF="${SYNOPKG_PKGVAR}/litestream-wizard.conf"
 LITESTREAM_ACCESS_KEY_FILE="${SYNOPKG_PKGVAR}/litestream_access_key"
@@ -136,6 +141,125 @@ set_env_var ()
       printf '\n%s=%s\n' "${_key}" "${_val}" >> "${_tmp}"
    fi
    mv -f "${_tmp}" "${_file}"
+}
+
+write_jwt_wizard_conf ()
+{
+   _jw_ttl="$1"
+   _jw_scope="$2"
+   _jw_ext_jwks="$3"
+   _jw_tmp="${JWT_WIZARD_CONF}.tmp.$$"
+   {
+      printf '# Non-secret JWT wizard settings (used to pre-fill the upgrade wizard).\n'
+      printf 'JWT_TTL=%s\n' "${_jw_ttl}"
+      printf 'JWT_SCOPE=%s\n' "${_jw_scope}"
+      printf 'JWT_EXTERNAL_JWKS=%s\n' "${_jw_ext_jwks}"
+   } > "${_jw_tmp}"
+   chmod 644 "${_jw_tmp}"
+   mv -f "${_jw_tmp}" "${JWT_WIZARD_CONF}"
+}
+
+parse_ttl_to_secs ()
+{
+   _pts_ttl="$1"
+   _pts_unit=""
+   _pts_num=""
+   case "${_pts_ttl}" in
+      *d) _pts_unit="d"; _pts_num="${_pts_ttl%d}" ;;
+      *h) _pts_unit="h"; _pts_num="${_pts_ttl%h}" ;;
+      *m) _pts_unit="m"; _pts_num="${_pts_ttl%m}" ;;
+      *s) _pts_unit="s"; _pts_num="${_pts_ttl%s}" ;;
+      *)  _pts_unit="s"; _pts_num="${_pts_ttl}" ;;
+   esac
+   case "${_pts_num}" in
+      ''|*[!0-9]*) printf '0'; return 0 ;;
+   esac
+   while [ "${#_pts_num}" -gt 1 ]; do
+      case "${_pts_num}" in
+         0*) _pts_num="${_pts_num#0}" ;;
+         *) break ;;
+      esac
+   done
+   case "${_pts_unit}" in
+      d) printf '%s' $(( _pts_num * 86400 )) ;;
+      h) printf '%s' $(( _pts_num * 3600 )) ;;
+      m) printf '%s' $(( _pts_num * 60 )) ;;
+      s) printf '%s' "${_pts_num}" ;;
+   esac
+}
+
+format_utc_epoch ()
+{
+   _fe_epoch="$1"
+   _fe_out="$(date -u -d "@${_fe_epoch}" +'%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || true)"
+   if [ -z "${_fe_out}" ]; then
+      _fe_out="$(date -u -r "${_fe_epoch}" +'%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || true)"
+   fi
+   if [ -z "${_fe_out}" ]; then
+      _fe_out="epoch:${_fe_epoch}"
+   fi
+   printf '%s' "${_fe_out}"
+}
+
+# Deliver the minted JWT API key to the user's DSM shared folder so it can be
+# retrieved via File Station without SSH. Deleting this file later does NOT
+# revoke the token.
+write_api_key_file ()
+{
+   _ak_dest="$1"
+   _ak_token="$2"
+   _ak_kid="$3"
+   _ak_perm="$4"
+   _ak_ttl="$5"
+
+   _ak_now="$(date -u +'%s')"
+   _ak_issued="$(format_utc_epoch "${_ak_now}")"
+   _ak_ttl_secs="$(parse_ttl_to_secs "${_ak_ttl}")"
+   if [ "${_ak_ttl_secs}" -gt 0 ] 2>/dev/null; then
+      _ak_exp_epoch=$(( _ak_now + _ak_ttl_secs ))
+      _ak_expires="$(format_utc_epoch "${_ak_exp_epoch}") (${_ak_ttl})"
+   else
+      _ak_expires="${_ak_ttl}"
+   fi
+
+   _ak_tmp="${_ak_dest}.tmp.$$"
+   {
+      printf '# Synology Temporal JWT API Key\n'
+      printf '#\n'
+      printf '# Issued:   %s\n' "${_ak_issued}"
+      printf '# Expires:  %s\n' "${_ak_expires}"
+      printf '# Key ID:   %s\n' "${_ak_kid}"
+      printf '# Scope:    %s\n' "${_ak_perm}"
+      printf '#\n'
+      printf '# NEXT STEPS (No SSH required):\n'
+      printf '#   1. Copy the JWT token on the line below into your worker/client TEMPORAL_API_KEY.\n'
+      printf '#   2. Delete this temporal-api-key.txt file in DSM File Station after copying.\n'
+      printf '#      (Deleting this file does NOT revoke the token.)\n'
+      printf '#   3. To revoke all tokens and generate a new one, reinstall the SPK (upgrade wizard)\n'
+      printf '#      and check "Rotate signing key and issue a new temporal-api-key.txt".\n'
+      printf '#\n'
+      printf '# SECURITY REMINDER:\n'
+      printf '#   A JWT is a bearer token. Expose ports 7233/7243 externally ONLY behind TLS\n'
+      printf '#   (for example, Cloudflare Tunnel gRPC or DSM Reverse Proxy HTTPS).\n'
+      printf '#   The Web UI (port 8233) continues to work locally via loopback internal-frontend.\n'
+      printf '#\n'
+      printf '# EXAMPLES:\n'
+      printf '#   # Worker / SDK environment variable:\n'
+      printf '#   export TEMPORAL_API_KEY="<PASTE_TOKEN_BELOW>"\n'
+      printf '#\n'
+      printf '#   # Temporal CLI over TLS (Cloudflare Tunnel / DSM Reverse Proxy):\n'
+      printf '#   temporal workflow list --address temporal.example.com:443 --api-key "<PASTE_TOKEN_BELOW>"\n'
+      printf '#\n'
+      printf '#   # Temporal CLI on local LAN (plaintext port 7233; --api-key auto-enables TLS unless --tls=false):\n'
+      printf '#   temporal workflow list --address <NAS>:7233 --tls=false --api-key "<PASTE_TOKEN_BELOW>"\n'
+      printf '#\n'
+      printf '#   # Temporal HTTP API (port 7243):\n'
+      printf '#   curl -H "Authorization: Bearer <PASTE_TOKEN_BELOW>" http://<NAS>:7243/api/v1/namespaces/default\n'
+      printf '\n'
+      printf '%s\n' "${_ak_token}"
+   } > "${_ak_tmp}"
+   chmod 644 "${_ak_tmp}"
+   mv -f "${_ak_tmp}" "${_ak_dest}"
 }
 
 write_litestream_wizard_conf ()
@@ -306,6 +430,116 @@ service_postinst ()
       # existing litestream.yml, litestream-wizard.conf, and key files.
       set_env_var "${ENV_VARIABLES}" "LITESTREAM_ENABLED" "false"
       echo "Litestream continuous S3 backup is disabled (existing config/keys preserved if any)."
+   fi
+
+   # Resolve SHARE_PATH fallback from installer-variables if not already set
+   _post_share_path="${SHARE_PATH:-}"
+   if [ -z "${_post_share_path}" ] && [ -r "${INST_VARIABLES}" ]; then
+      while IFS= read -r _iv_line || [ -n "${_iv_line}" ]; do
+         case "${_iv_line}" in
+            SHARE_PATH=*) _post_share_path="${_iv_line#SHARE_PATH=}" ;;
+         esac
+      done < "${INST_VARIABLES}"
+   fi
+
+   # Configure optional JWT API key authentication
+   if [ "${wizard_jwt_enable:-}" = "true" ]; then
+      set_env_var "${ENV_VARIABLES}" "TEMPORAL_AUTH_MODE" "jwt"
+
+      _jwt_ttl="$(printf '%s' "${wizard_jwt_ttl:-365d}" | tr -d '\r\n[:space:]')"
+      [ -z "${_jwt_ttl}" ] && _jwt_ttl="365d"
+      if [ "${wizard_jwt_scope_system:-}" = "true" ]; then
+         _jwt_scope="system"
+         _jwt_perm="temporal-system:admin"
+      else
+         _jwt_scope="default"
+         _jwt_perm="default:admin"
+      fi
+      _jwt_ext_jwks="$(printf '%s' "${wizard_jwt_external_jwks:-}" | tr -d '\r\n[:space:]')"
+
+      write_jwt_wizard_conf "${_jwt_ttl}" "${_jwt_scope}" "${_jwt_ext_jwks}"
+
+      if [ -n "${_jwt_ext_jwks}" ]; then
+         set_env_var "${ENV_VARIABLES}" "TEMPORAL_JWT_JWKS_URIS" "${_jwt_ext_jwks}"
+         echo "Configured JWT API key authentication with external JWKS URI (${_jwt_ext_jwks})."
+      else
+         if grep -qE '^[[:space:]]*TEMPORAL_JWT_JWKS_URIS[[:space:]]*=' "${ENV_VARIABLES}" 2>/dev/null; then
+            set_env_var "${ENV_VARIABLES}" "TEMPORAL_JWT_JWKS_URIS" ""
+         fi
+
+         _token_bin="${SYNOPKG_PKGDEST}/bin/temporal-token"
+         if [ ! -x "${_token_bin}" ]; then
+            echo "ERROR: ${_token_bin} not found or not executable."
+            if [ -n "${SYNOPKG_TEMP_LOGFILE:-}" ]; then
+               printf 'JWT setup failed: %s not found.\n' "${_token_bin}" >> "${SYNOPKG_TEMP_LOGFILE}"
+            fi
+            exit 1
+         fi
+
+         _jwt_should_mint=0
+         _jwt_action=""
+         if [ "${wizard_jwt_rotate:-}" = "true" ]; then
+            _jwt_action="rotate"
+            _jwt_should_mint=1
+         elif [ ! -s "${JWT_PRIVATE_KEY_FILE}" ]; then
+            _jwt_action="init"
+            _jwt_should_mint=1
+         else
+            _jwt_action="keep"
+            _jwt_should_mint=0
+         fi
+
+         if [ "${_jwt_action}" = "rotate" ]; then
+            if ! SYNOPKG_PKGDEST="${SYNOPKG_PKGDEST}" SYNOPKG_PKGVAR="${SYNOPKG_PKGVAR}" \
+               "${_token_bin}" rotate --quiet; then
+               echo "ERROR: failed to rotate JWT signing key."
+               if [ -n "${SYNOPKG_TEMP_LOGFILE:-}" ]; then
+                  printf 'JWT key rotation failed during installation. See /var/log/packages/temporal.log.\n' >> "${SYNOPKG_TEMP_LOGFILE}"
+               fi
+               exit 1
+            fi
+         else
+            if ! SYNOPKG_PKGDEST="${SYNOPKG_PKGDEST}" SYNOPKG_PKGVAR="${SYNOPKG_PKGVAR}" \
+               "${_token_bin}" init --quiet; then
+               echo "ERROR: failed to initialize JWT signing key."
+               if [ -n "${SYNOPKG_TEMP_LOGFILE:-}" ]; then
+                  printf 'JWT key initialization failed during installation. See /var/log/packages/temporal.log.\n' >> "${SYNOPKG_TEMP_LOGFILE}"
+               fi
+               exit 1
+            fi
+         fi
+
+         _jwt_kid="$(tr -d '\r\n' < "${JWT_KID_FILE}" 2>/dev/null || true)"
+         if [ "${_jwt_should_mint}" = "1" ]; then
+            _jwt_token="$(SYNOPKG_PKGDEST="${SYNOPKG_PKGDEST}" SYNOPKG_PKGVAR="${SYNOPKG_PKGVAR}" \
+               "${_token_bin}" create --sub "synology-temporal" --perm "${_jwt_perm}" --ttl "${_jwt_ttl}")" || {
+               echo "ERROR: failed to mint initial JWT API key."
+               if [ -n "${SYNOPKG_TEMP_LOGFILE:-}" ]; then
+                  printf 'Failed to generate JWT API key during installation.\n' >> "${SYNOPKG_TEMP_LOGFILE}"
+               fi
+               exit 1
+            }
+
+            if [ -n "${_post_share_path}" ] && [ -d "${_post_share_path}" ] && [ -w "${_post_share_path}" ]; then
+               _key_out="${_post_share_path}/temporal-api-key.txt"
+               write_api_key_file "${_key_out}" "${_jwt_token}" "${_jwt_kid}" "${_jwt_perm}" "${_jwt_ttl}"
+               if [ "${_jwt_action}" = "rotate" ]; then
+                  echo "Rotated JWT signing key (kid=${_jwt_kid}, scope=${_jwt_perm}, ttl=${_jwt_ttl}) and wrote new token to ${_key_out}."
+               else
+                  echo "Initialized JWT signing key (kid=${_jwt_kid}, scope=${_jwt_perm}, ttl=${_jwt_ttl}) and wrote initial token to ${_key_out}."
+               fi
+            else
+               echo "WARNING: shared folder '${_post_share_path}' is not writable during postinst; could not write temporal-api-key.txt."
+               echo "WARNING: run 'sudo -u sc-temporal temporal-token create --perm ${_jwt_perm} --ttl ${_jwt_ttl}' over SSH to mint a token."
+            fi
+            unset _jwt_token
+         else
+            echo "JWT authentication enabled; preserving existing signing key (kid=${_jwt_kid}) without recreating temporal-api-key.txt."
+         fi
+      fi
+   elif [ "${wizard_jwt_enable:-}" = "false" ]; then
+      set_env_var "${ENV_VARIABLES}" "TEMPORAL_AUTH_MODE" "none"
+      echo "JWT API key authentication is disabled (existing signing keys preserved if any)."
    fi
 }
 

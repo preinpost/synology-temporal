@@ -2,7 +2,7 @@
    {
       "step_title": "Temporal configuration",
       "invalid_next_disabled_v2": true,
-      "deactivate_v2": "{ function findStepByTitle(w, t) { for (var i = 0; i < w.customuiIds.length; i++) { var s = w.getStep(w.customuiIds[i]); if (s && s.headline === t) { return s; } } return null; } var cur = arguments[0]; var w = cur.owner; var lsStep = findStepByTitle(w, \"Litestream S3 backup\"); var notesStep = findStepByTitle(w, \"Temporal - Notes\"); var cb = cur.getComponent(\"wizard_litestream_enable\"); var enabled = !!(cb && (cb.checked || cb.getValue() === true)); if (lsStep && notesStep) { cur.nextId = enabled ? lsStep.itemId : notesStep.itemId; } }",
+      "deactivate_v2": "{ function findStepByTitle(w, t) { for (var i = 0; i < w.customuiIds.length; i++) { var s = w.getStep(w.customuiIds[i]); if (s && s.headline === t) { return s; } } return null; } function isChecked(s, k) { var c = s ? s.getComponent(k) : null; return !!(c && (c.checked || c.getValue() === true)); } var cur = arguments[0]; var w = cur.owner; var jwtStep = findStepByTitle(w, \"JWT API key authentication\"); var lsStep = findStepByTitle(w, \"Litestream S3 backup\"); var notesStep = findStepByTitle(w, \"Temporal - Notes\"); var jwtOn = isChecked(cur, \"wizard_jwt_enable\"); var lsOn = isChecked(cur, \"wizard_litestream_enable\"); if (jwtStep && lsStep && notesStep) { cur.nextId = jwtOn ? jwtStep.itemId : (lsOn ? lsStep.itemId : notesStep.itemId); } }",
       "items": [
          {
             "type": "textfield",
@@ -27,8 +27,13 @@
          },
          {
             "type": "multiselect",
-            "desc": "Optional continuous SQLite backup to an S3-compatible object store (such as local Synology RustFS, Cloudflare R2, or AWS S3) via Litestream.",
+            "desc": "Optional features. Check any feature below to configure it in the following wizard steps; unchecked steps are skipped automatically.",
             "subitems": [
+               {
+                  "key": "wizard_jwt_enable",
+                  "desc": "Enable JWT API key authentication for gRPC/HTTP (recommended for external workers)",
+                  "defaultValue": false
+               },
                {
                   "key": "wizard_litestream_enable",
                   "desc": "Enable Litestream continuous S3 backup (optional)",
@@ -39,9 +44,78 @@
       ]
    },
    {
+      "step_title": "JWT API key authentication",
+      "invalid_next_disabled_v2": true,
+      "activate_v2": "{ function findStepByTitle(w, t) { for (var i = 0; i < w.customuiIds.length; i++) { var s = w.getStep(w.customuiIds[i]); if (s && s.headline === t) { return s; } } return null; } function isChecked(s, k) { var c = s ? s.getComponent(k) : null; return !!(c && (c.checked || c.getValue() === true)); } var cur = arguments[0]; var w = cur.owner; var step1 = findStepByTitle(w, \"Temporal configuration\"); var lsStep = findStepByTitle(w, \"Litestream S3 backup\"); var notesStep = findStepByTitle(w, \"Temporal - Notes\"); var jwtOn = isChecked(step1, \"wizard_jwt_enable\"); var lsOn = isChecked(step1, \"wizard_litestream_enable\"); if (!jwtOn && step1 && lsStep && notesStep) { w.goBack(step1.itemId); w.goNext(lsOn ? lsStep.itemId : notesStep.itemId); } }",
+      "deactivate_v2": "{ function findStepByTitle(w, t) { for (var i = 0; i < w.customuiIds.length; i++) { var s = w.getStep(w.customuiIds[i]); if (s && s.headline === t) { return s; } } return null; } function isChecked(s, k) { var c = s ? s.getComponent(k) : null; return !!(c && (c.checked || c.getValue() === true)); } var cur = arguments[0]; var w = cur.owner; var step1 = findStepByTitle(w, \"Temporal configuration\"); var lsStep = findStepByTitle(w, \"Litestream S3 backup\"); var notesStep = findStepByTitle(w, \"Temporal - Notes\"); var lsOn = isChecked(step1, \"wizard_litestream_enable\"); if (lsStep && notesStep) { cur.nextId = lsOn ? lsStep.itemId : notesStep.itemId; } }",
+      "items": [
+         {
+            "desc": "When using the local signing key (External JWKS URL left blank), a local RSA-2048 signing key is generated in /var/packages/temporal/var/jwt/ and your initial API key is saved to temporal-api-key.txt in your chosen shared folder (open it in DSM File Station — no SSH required). Copy the token into your worker's TEMPORAL_API_KEY, then delete temporal-api-key.txt (deleting the file does not revoke the token)."
+         },
+         {
+            "desc": "Security note: a JWT is a bearer token. Expose ports 7233/7243 externally only behind TLS (for example, Cloudflare Tunnel gRPC or DSM Reverse Proxy HTTPS). The Web UI on port 8233 continues to work locally over loopback internal-frontend (127.0.0.1:7236)."
+         },
+         {
+            "type": "textfield",
+            "desc": "Initial API key lifetime (for example: 30d, 365d, 3650d, or 24h).",
+            "subitems": [
+               {
+                  "key": "wizard_jwt_ttl",
+                  "desc": "API key lifetime",
+                  "defaultValue": "365d",
+                  "emptyText": "365d",
+                  "validator": {
+                     "allowBlank": false,
+                     "regex": {
+                        "expr": "/^[1-9][0-9]*[dhms]$/",
+                        "errorText": "Enter a positive integer followed by d, h, m, or s (for example: 30d, 365d, 24h, 3600s)."
+                     }
+                  }
+               }
+            ]
+         },
+         {
+            "type": "singleselect",
+            "desc": "Permission scope granted to the initial API key (Temporal v1.33+ default JWT authorizer):",
+            "subitems": [
+               {
+                  "key": "wizard_jwt_scope_default",
+                  "desc": "Default namespace admin (default:admin) - Recommended",
+                  "defaultValue": true
+               },
+               {
+                  "key": "wizard_jwt_scope_system",
+                  "desc": "Full cluster admin (temporal-system:admin) - All namespaces",
+                  "defaultValue": false
+               }
+            ]
+         },
+         {
+            "type": "textfield",
+            "desc": "Optional external JWKS URL (https://...). Leave blank to auto-generate a local RSA signing key and initial temporal-api-key.txt on the NAS.",
+            "subitems": [
+               {
+                  "key": "wizard_jwt_external_jwks",
+                  "desc": "External JWKS URL (optional)",
+                  "defaultValue": "",
+                  "emptyText": "Leave blank for local RSA signing key",
+                  "validator": {
+                     "allowBlank": true,
+                     "regex": {
+                        "expr": "/^(https?:\\/\\/[A-Za-z0-9._~:\\/@\\[\\]?&=%+-]+)?$/",
+                        "errorText": "Leave blank for local signing key, or enter a valid https:// (or http://) JWKS URL without spaces or quotes."
+                     }
+                  }
+               }
+            ]
+         }
+      ]
+   },
+   {
       "step_title": "Litestream S3 backup",
       "invalid_next_disabled_v2": true,
-      "activate_v2": "{ function findStepByTitle(w, t) { for (var i = 0; i < w.customuiIds.length; i++) { var s = w.getStep(w.customuiIds[i]); if (s && s.headline === t) { return s; } } return null; } var cur = arguments[0]; var w = cur.owner; var step1 = findStepByTitle(w, \"Temporal configuration\"); var notesStep = findStepByTitle(w, \"Temporal - Notes\"); var cb = step1 ? step1.getComponent(\"wizard_litestream_enable\") : null; var enabled = !!(cb && (cb.checked || cb.getValue() === true)); if (!enabled && step1 && notesStep) { w.goBack(step1.itemId); w.goNext(notesStep.itemId); } }",
+      "activate_v2": "{ function findStepByTitle(w, t) { for (var i = 0; i < w.customuiIds.length; i++) { var s = w.getStep(w.customuiIds[i]); if (s && s.headline === t) { return s; } } return null; } function isChecked(s, k) { var c = s ? s.getComponent(k) : null; return !!(c && (c.checked || c.getValue() === true)); } var cur = arguments[0]; var w = cur.owner; var step1 = findStepByTitle(w, \"Temporal configuration\"); var jwtStep = findStepByTitle(w, \"JWT API key authentication\"); var notesStep = findStepByTitle(w, \"Temporal - Notes\"); var jwtOn = isChecked(step1, \"wizard_jwt_enable\"); var lsOn = isChecked(step1, \"wizard_litestream_enable\"); if (!lsOn && step1 && notesStep) { var prev = (jwtOn && jwtStep) ? jwtStep : step1; w.goBack(prev.itemId); w.goNext(notesStep.itemId); } }",
+      "deactivate_v2": "{ function findStepByTitle(w, t) { for (var i = 0; i < w.customuiIds.length; i++) { var s = w.getStep(w.customuiIds[i]); if (s && s.headline === t) { return s; } } return null; } var cur = arguments[0]; var w = cur.owner; var notesStep = findStepByTitle(w, \"Temporal - Notes\"); if (notesStep) { cur.nextId = notesStep.itemId; } }",
       "items": [
          {
             "type": "textfield",
@@ -172,7 +246,10 @@
             "desc": "Default ports: gRPC frontend 7233, HTTP API 7243, Web UI 8233. The 'default' namespace is created automatically on first start."
          },
          {
-            "desc": "Settings can be changed in /var/packages/temporal/var/environment-variables (restart the package afterwards). Litestream S3 backup can be enabled or updated anytime via the upgrade wizard (reinstall the same SPK) or manually in /var/packages/temporal/var/."
+            "desc": "If JWT authentication is enabled with the local signing key, retrieve your initial API key from temporal-api-key.txt in the chosen shared folder via DSM File Station, then delete that file after copying it."
+         },
+         {
+            "desc": "Settings can be changed in /var/packages/temporal/var/environment-variables (restart the package afterwards). JWT API key authentication (including key rotation) and Litestream S3 backup can be configured anytime via the upgrade wizard (reinstall the same SPK)."
          },
          {
             "desc": "This is an unofficial package that is not provided by Synology, SynoCommunity, Temporal Technologies, or Litestream."

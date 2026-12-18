@@ -1,6 +1,6 @@
 SPK_NAME = temporal
 SPK_VERS = 1.33.0
-SPK_REV = 3
+SPK_REV = 4
 SPK_ICON = src/temporal.png
 DSM_UI_DIR = app
 
@@ -13,7 +13,7 @@ UNSUPPORTED_ARCHS = $(PPC_ARCHS) $(ARMv5_ARCHS) $(ARMv7_ARCHS) $(ARMv7L_ARCHS) $
 MAINTAINER = synology-temporal
 DESCRIPTION = Temporal durable execution platform (temporal-server, Web UI, Temporal CLI, tdbg, temporal-sql-tool, and optional Litestream SQLite replication). This package uses the official static Linux binaries published by the upstream projects.
 DISPLAY_NAME = Temporal
-CHANGELOG = "Add optional install/upgrade S3 connection test and standalone temporal-litestream-test CLI command; fix wizard HTML tag escaping and clarify path-style S3 hint.<br/>Temporal 1.33.0, UI Server 2.61.0, Temporal CLI 1.11.0, Litestream 0.5.21."
+CHANGELOG = "Add zero-SSH JWT API key authentication via DSM install/upgrade wizards, File Station temporal-api-key.txt delivery, signing key rotation, loopback internal-frontend for Web UI, and temporal-token CLI.<br/>Temporal 1.33.0, UI Server 2.61.0, Temporal CLI 1.11.0, Litestream 0.5.21."
 HOMEPAGE = https://temporal.io/
 LICENSE = MIT / Apache-2.0
 
@@ -34,7 +34,7 @@ ADMIN_URL = $(SERVICE_URL)
 
 POST_STRIP_TARGET = temporal_extra_install
 
-SPK_COMMANDS = bin/temporal bin/tdbg bin/temporal-sql-tool bin/litestream bin/temporal-litestream-test
+SPK_COMMANDS = bin/temporal bin/tdbg bin/temporal-sql-tool bin/litestream bin/temporal-litestream-test bin/temporal-token
 
 include ../../mk/spksrc.spk.mk
 
@@ -43,6 +43,7 @@ temporal_extra_install:
 	@install -d -m 755 $(STAGING_DIR)/bin $(STAGING_DIR)/var
 	@install -m 755 src/temporal-launcher.sh $(STAGING_DIR)/bin/temporal-launcher.sh
 	@install -m 755 src/temporal-litestream-test.sh $(STAGING_DIR)/bin/temporal-litestream-test
+	@install -m 755 src/temporal-token.sh $(STAGING_DIR)/bin/temporal-token
 	@install -m 644 src/environment-variables $(STAGING_DIR)/var/environment-variables
 	@install -m 644 src/dynamicconfig.yaml $(STAGING_DIR)/var/dynamicconfig.yaml
 	@install -m 644 src/litestream.yml $(STAGING_DIR)/var/litestream.yml

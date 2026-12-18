@@ -1,16 +1,24 @@
 #!/bin/bash
-# Upgrade wizard: pre-populates the current data shared folder and non-secret
-# Litestream S3 settings. Secrets are never read or pre-filled.
+# Upgrade wizard: pre-populates the current data shared folder, non-secret JWT
+# authentication settings, and non-secret Litestream S3 settings. Secrets and
+# private keys are never read or pre-filled.
 
 INST_ETC="${INST_ETC:-/var/packages/${SYNOPKG_PKGNAME}/etc}"
 INST_VARIABLES="${INST_ETC}/installer-variables"
 PKG_VAR="${SYNOPKG_PKGVAR:-/var/packages/${SYNOPKG_PKGNAME}/var}"
 ENV_VARIABLES="${PKG_VAR}/environment-variables"
+JWT_WIZARD_CONF="${PKG_VAR}/jwt-wizard.conf"
 LS_WIZARD_CONF="${PKG_VAR}/litestream-wizard.conf"
 LS_CONFIG="${PKG_VAR}/litestream.yml"
 LS_WIZARD_MARKER="# Managed by Synology Temporal wizard"
 
 SHARE_NAME=""
+JWT_ENABLED_BOOL="false"
+JWT_TTL="365d"
+JWT_SCOPE="default"
+JWT_EXTERNAL_JWKS=""
+ENV_JWT_JWKS_URIS=""
+
 LS_ENABLED_BOOL="false"
 LS_ENDPOINT=""
 LS_BUCKET=""
@@ -69,7 +77,7 @@ if [ -r "${INST_VARIABLES}" ]; then
 fi
 [ -z "${SHARE_NAME}" ] && SHARE_NAME="temporal"
 
-# Check whether Litestream is currently enabled in environment-variables
+# Check current JWT & Litestream state in environment-variables
 if [ -r "${ENV_VARIABLES}" ]; then
    while IFS= read -r _line || [ -n "${_line}" ]; do
       case "${_line}" in
@@ -84,14 +92,63 @@ if [ -r "${ENV_VARIABLES}" ]; then
          \"*\") _value="${_value#\"}"; _value="${_value%\"}" ;;
          \'*\') _value="${_value#\'}"; _value="${_value%\'}" ;;
       esac
-      if [ "${_key}" = "LITESTREAM_ENABLED" ]; then
-         if [ "${_value}" = "true" ]; then
-            LS_ENABLED_BOOL="true"
-         else
-            LS_ENABLED_BOOL="false"
-         fi
-      fi
+      case "${_key}" in
+         TEMPORAL_AUTH_MODE)
+            if [ "${_value}" = "jwt" ]; then
+               JWT_ENABLED_BOOL="true"
+            else
+               JWT_ENABLED_BOOL="false"
+            fi
+            ;;
+         TEMPORAL_JWT_JWKS_URIS)
+            ENV_JWT_JWKS_URIS="${_value}"
+            ;;
+         LITESTREAM_ENABLED)
+            if [ "${_value}" = "true" ]; then
+               LS_ENABLED_BOOL="true"
+            else
+               LS_ENABLED_BOOL="false"
+            fi
+            ;;
+      esac
    done < "${ENV_VARIABLES}"
+fi
+
+# Load non-secret JWT wizard config if present
+if [ -r "${JWT_WIZARD_CONF}" ]; then
+   while IFS= read -r _line || [ -n "${_line}" ]; do
+      case "${_line}" in
+         ''|'#'*|[[:space:]]*'#'*) continue ;;
+         *=*) ;;
+         *) continue ;;
+      esac
+      _key="${_line%%=*}"
+      _key="${_key//[[:space:]]/}"
+      _value="${_line#*=}"
+      case "${_key}" in
+         JWT_TTL)           [ -n "${_value}" ] && JWT_TTL="${_value}" ;;
+         JWT_SCOPE)         [ -n "${_value}" ] && JWT_SCOPE="${_value}" ;;
+         JWT_EXTERNAL_JWKS) JWT_EXTERNAL_JWKS="${_value}" ;;
+      esac
+   done < "${JWT_WIZARD_CONF}"
+elif [ -n "${ENV_JWT_JWKS_URIS}" ]; then
+   # Fallback if user configured a single external http(s) JWKS URL manually
+   case "${ENV_JWT_JWKS_URIS}" in
+      http://*|https://*)
+         case "${ENV_JWT_JWKS_URIS}" in
+            *,*) ;;
+            *) JWT_EXTERNAL_JWKS="${ENV_JWT_JWKS_URIS}" ;;
+         esac
+         ;;
+   esac
+fi
+
+if [ "${JWT_SCOPE}" = "system" ]; then
+   JWT_SCOPE_DEFAULT_BOOL="false"
+   JWT_SCOPE_SYSTEM_BOOL="true"
+else
+   JWT_SCOPE_DEFAULT_BOOL="true"
+   JWT_SCOPE_SYSTEM_BOOL="false"
 fi
 
 # Detect whether litestream.yml is custom hand-edited (non-wizard, active replica)
@@ -214,6 +271,8 @@ else
 fi
 
 SHARE_NAME_JSON="$(json_escape "${SHARE_NAME}")"
+JWT_TTL_JSON="$(json_escape "${JWT_TTL}")"
+JWT_EXTERNAL_JWKS_JSON="$(json_escape "${JWT_EXTERNAL_JWKS}")"
 LS_ENDPOINT_JSON="$(json_escape "${LS_ENDPOINT}")"
 LS_BUCKET_JSON="$(json_escape "${LS_BUCKET}")"
 LS_PATH_JSON="$(json_escape "${LS_PATH}")"
@@ -222,21 +281,29 @@ BUCKET_DESC_JSON="$(json_escape "${BUCKET_DESC}")"
 BUCKET_REGEX_JSON="$(json_escape "${BUCKET_REGEX}")"
 
 SHARE_REGEX_JSON="$(json_escape '/^[^<>: */?"]*$/')"
+JWT_TTL_REGEX_JSON="$(json_escape '/^[1-9][0-9]*[dhms]$/')"
+JWT_JWKS_REGEX_JSON="$(json_escape '/^(https?:\/\/[A-Za-z0-9._~:\/@\[\]?&=%+-]+)?$/')"
 ENDPOINT_REGEX_JSON="$(json_escape '/^(https?:\/\/[A-Za-z0-9._~:\/@\[\]-]+)?$/')"
 PATH_REGEX_JSON="$(json_escape '/^(?!.*\.\.)[A-Za-z0-9._\/-]*$/')"
 REGION_REGEX_JSON="$(json_escape '/^[A-Za-z0-9._-]*$/')"
 KEY_OPT_REGEX_JSON="$(json_escape '/^[^\s]*$/')"
 
-DEACTIVATE_JS="$(json_escape '{ function findStepByTitle(w, t) { for (var i = 0; i < w.customuiIds.length; i++) { var s = w.getStep(w.customuiIds[i]); if (s && s.headline === t) { return s; } } return null; } var cur = arguments[0]; var w = cur.owner; var lsStep = findStepByTitle(w, "Litestream S3 backup"); var notesStep = findStepByTitle(w, "Temporal - Notes"); var cb = cur.getComponent("wizard_litestream_enable"); var enabled = !!(cb && (cb.checked || cb.getValue() === true)); if (lsStep && notesStep) { cur.nextId = enabled ? lsStep.itemId : notesStep.itemId; } }')"
+STEP1_DEACTIVATE_JS="$(json_escape '{ function findStepByTitle(w, t) { for (var i = 0; i < w.customuiIds.length; i++) { var s = w.getStep(w.customuiIds[i]); if (s && s.headline === t) { return s; } } return null; } function isChecked(s, k) { var c = s ? s.getComponent(k) : null; return !!(c && (c.checked || c.getValue() === true)); } var cur = arguments[0]; var w = cur.owner; var jwtStep = findStepByTitle(w, "JWT API key authentication"); var lsStep = findStepByTitle(w, "Litestream S3 backup"); var notesStep = findStepByTitle(w, "Temporal - Notes"); var jwtOn = isChecked(cur, "wizard_jwt_enable"); var lsOn = isChecked(cur, "wizard_litestream_enable"); if (jwtStep && lsStep && notesStep) { cur.nextId = jwtOn ? jwtStep.itemId : (lsOn ? lsStep.itemId : notesStep.itemId); } }')"
 
-ACTIVATE_JS="$(json_escape '{ function findStepByTitle(w, t) { for (var i = 0; i < w.customuiIds.length; i++) { var s = w.getStep(w.customuiIds[i]); if (s && s.headline === t) { return s; } } return null; } var cur = arguments[0]; var w = cur.owner; var step1 = findStepByTitle(w, "Temporal configuration"); var notesStep = findStepByTitle(w, "Temporal - Notes"); var cb = step1 ? step1.getComponent("wizard_litestream_enable") : null; var enabled = !!(cb && (cb.checked || cb.getValue() === true)); if (!enabled && step1 && notesStep) { w.goBack(step1.itemId); w.goNext(notesStep.itemId); } }')"
+JWT_ACTIVATE_JS="$(json_escape '{ function findStepByTitle(w, t) { for (var i = 0; i < w.customuiIds.length; i++) { var s = w.getStep(w.customuiIds[i]); if (s && s.headline === t) { return s; } } return null; } function isChecked(s, k) { var c = s ? s.getComponent(k) : null; return !!(c && (c.checked || c.getValue() === true)); } var cur = arguments[0]; var w = cur.owner; var step1 = findStepByTitle(w, "Temporal configuration"); var lsStep = findStepByTitle(w, "Litestream S3 backup"); var notesStep = findStepByTitle(w, "Temporal - Notes"); var jwtOn = isChecked(step1, "wizard_jwt_enable"); var lsOn = isChecked(step1, "wizard_litestream_enable"); if (!jwtOn && step1 && lsStep && notesStep) { w.goBack(step1.itemId); w.goNext(lsOn ? lsStep.itemId : notesStep.itemId); } }')"
+
+JWT_DEACTIVATE_JS="$(json_escape '{ function findStepByTitle(w, t) { for (var i = 0; i < w.customuiIds.length; i++) { var s = w.getStep(w.customuiIds[i]); if (s && s.headline === t) { return s; } } return null; } function isChecked(s, k) { var c = s ? s.getComponent(k) : null; return !!(c && (c.checked || c.getValue() === true)); } var cur = arguments[0]; var w = cur.owner; var step1 = findStepByTitle(w, "Temporal configuration"); var lsStep = findStepByTitle(w, "Litestream S3 backup"); var notesStep = findStepByTitle(w, "Temporal - Notes"); var lsOn = isChecked(step1, "wizard_litestream_enable"); if (lsStep && notesStep) { cur.nextId = lsOn ? lsStep.itemId : notesStep.itemId; } }')"
+
+LS_ACTIVATE_JS="$(json_escape '{ function findStepByTitle(w, t) { for (var i = 0; i < w.customuiIds.length; i++) { var s = w.getStep(w.customuiIds[i]); if (s && s.headline === t) { return s; } } return null; } function isChecked(s, k) { var c = s ? s.getComponent(k) : null; return !!(c && (c.checked || c.getValue() === true)); } var cur = arguments[0]; var w = cur.owner; var step1 = findStepByTitle(w, "Temporal configuration"); var jwtStep = findStepByTitle(w, "JWT API key authentication"); var notesStep = findStepByTitle(w, "Temporal - Notes"); var jwtOn = isChecked(step1, "wizard_jwt_enable"); var lsOn = isChecked(step1, "wizard_litestream_enable"); if (!lsOn && step1 && notesStep) { var prev = (jwtOn && jwtStep) ? jwtStep : step1; w.goBack(prev.itemId); w.goNext(notesStep.itemId); } }')"
+
+LS_DEACTIVATE_JS="$(json_escape '{ function findStepByTitle(w, t) { for (var i = 0; i < w.customuiIds.length; i++) { var s = w.getStep(w.customuiIds[i]); if (s && s.headline === t) { return s; } } return null; } var cur = arguments[0]; var w = cur.owner; var notesStep = findStepByTitle(w, "Temporal - Notes"); if (notesStep) { cur.nextId = notesStep.itemId; } }')"
 
 cat <<EOW > "${SYNOPKG_TEMP_LOGFILE}"
 [
    {
       "step_title": "Temporal configuration",
       "invalid_next_disabled_v2": true,
-      "deactivate_v2": "${DEACTIVATE_JS}",
+      "deactivate_v2": "${STEP1_DEACTIVATE_JS}",
       "items": [
          {
             "type": "textfield",
@@ -258,8 +325,13 @@ cat <<EOW > "${SYNOPKG_TEMP_LOGFILE}"
          },
          {
             "type": "multiselect",
-            "desc": "Optional continuous SQLite backup to an S3-compatible object store (such as local Synology RustFS, Cloudflare R2, or AWS S3) via Litestream. Unchecking disables Litestream while preserving existing backup config and keys.",
+            "desc": "Optional features. Unchecking a feature disables it while preserving existing signing keys, backup config, and credentials on disk.",
             "subitems": [
+               {
+                  "key": "wizard_jwt_enable",
+                  "desc": "Enable JWT API key authentication for gRPC/HTTP (recommended for external workers)",
+                  "defaultValue": ${JWT_ENABLED_BOOL}
+               },
                {
                   "key": "wizard_litestream_enable",
                   "desc": "Enable Litestream continuous S3 backup (optional)",
@@ -270,9 +342,89 @@ cat <<EOW > "${SYNOPKG_TEMP_LOGFILE}"
       ]
    },
    {
+      "step_title": "JWT API key authentication",
+      "invalid_next_disabled_v2": true,
+      "activate_v2": "${JWT_ACTIVATE_JS}",
+      "deactivate_v2": "${JWT_DEACTIVATE_JS}",
+      "items": [
+         {
+            "desc": "When using the local signing key (External JWKS URL left blank), your signing key is preserved across upgrades and temporal-api-key.txt is NOT recreated unless you check key rotation below (or enable local JWT for the first time). Retrieve new keys from temporal-api-key.txt in your chosen shared folder via DSM File Station, copy to TEMPORAL_API_KEY, then delete temporal-api-key.txt (deleting it does not revoke the token)."
+         },
+         {
+            "desc": "Security note: a JWT is a bearer token. Expose ports 7233/7243 externally only behind TLS (for example, Cloudflare Tunnel gRPC or DSM Reverse Proxy HTTPS). The Web UI on port 8233 continues to work locally over loopback internal-frontend (127.0.0.1:7236)."
+         },
+         {
+            "type": "textfield",
+            "desc": "API key lifetime used when minting a new initial or rotated key (for example: 30d, 365d, 3650d, or 24h).",
+            "subitems": [
+               {
+                  "key": "wizard_jwt_ttl",
+                  "desc": "API key lifetime",
+                  "defaultValue": "${JWT_TTL_JSON}",
+                  "emptyText": "365d",
+                  "validator": {
+                     "allowBlank": false,
+                     "regex": {
+                        "expr": "${JWT_TTL_REGEX_JSON}",
+                        "errorText": "Enter a positive integer followed by d, h, m, or s (for example: 30d, 365d, 24h, 3600s)."
+                     }
+                  }
+               }
+            ]
+         },
+         {
+            "type": "singleselect",
+            "desc": "Permission scope granted when minting a new initial or rotated API key (Temporal v1.33+ default JWT authorizer):",
+            "subitems": [
+               {
+                  "key": "wizard_jwt_scope_default",
+                  "desc": "Default namespace admin (default:admin) - Recommended",
+                  "defaultValue": ${JWT_SCOPE_DEFAULT_BOOL}
+               },
+               {
+                  "key": "wizard_jwt_scope_system",
+                  "desc": "Full cluster admin (temporal-system:admin) - All namespaces",
+                  "defaultValue": ${JWT_SCOPE_SYSTEM_BOOL}
+               }
+            ]
+         },
+         {
+            "type": "textfield",
+            "desc": "Optional external JWKS URL (https://...). Leave blank to use the local RSA signing key on the NAS.",
+            "subitems": [
+               {
+                  "key": "wizard_jwt_external_jwks",
+                  "desc": "External JWKS URL (optional)",
+                  "defaultValue": "${JWT_EXTERNAL_JWKS_JSON}",
+                  "emptyText": "Leave blank for local RSA signing key",
+                  "validator": {
+                     "allowBlank": true,
+                     "regex": {
+                        "expr": "${JWT_JWKS_REGEX_JSON}",
+                        "errorText": "Leave blank for local signing key, or enter a valid https:// (or http://) JWKS URL without spaces or quotes."
+                     }
+                  }
+               }
+            ]
+         },
+         {
+            "type": "multiselect",
+            "desc": "Key rotation replaces /var/packages/temporal/var/jwt/private-key.pem and jwks.json with a fresh RSA-2048 keypair and writes a new temporal-api-key.txt to your shared folder. Leave unchecked during normal upgrades to keep existing tokens valid.",
+            "subitems": [
+               {
+                  "key": "wizard_jwt_rotate",
+                  "desc": "Rotate signing key and issue a new temporal-api-key.txt (revokes all existing tokens)",
+                  "defaultValue": false
+               }
+            ]
+         }
+      ]
+   },
+   {
       "step_title": "Litestream S3 backup",
       "invalid_next_disabled_v2": true,
-      "activate_v2": "${ACTIVATE_JS}",
+      "activate_v2": "${LS_ACTIVATE_JS}",
+      "deactivate_v2": "${LS_DEACTIVATE_JS}",
       "items": [
          {
             "type": "textfield",
@@ -400,10 +552,10 @@ cat <<EOW > "${SYNOPKG_TEMP_LOGFILE}"
       "step_title": "Temporal - Notes",
       "items": [
          {
-            "desc": "Default ports: gRPC frontend 7233, HTTP API 7243, Web UI 8233. Existing environment-variables, dynamicconfig.yaml, litestream.yml, and credentials under /var/packages/temporal/var are preserved across upgrades (unless updated via this wizard)."
+            "desc": "Default ports: gRPC frontend 7233, HTTP API 7243, Web UI 8233. Existing environment-variables, dynamicconfig.yaml, jwt signing keys, litestream.yml, and credentials under /var/packages/temporal/var are preserved across upgrades (unless updated via this wizard)."
          },
          {
-            "desc": "Litestream S3 backup can be enabled, disabled, or updated anytime via the upgrade wizard (reinstall the same SPK) or manually in /var/packages/temporal/var/."
+            "desc": "JWT API key authentication (including key rotation) and Litestream S3 backup can be enabled, disabled, or updated anytime via the upgrade wizard (reinstall the same SPK) or manually in /var/packages/temporal/var/."
          },
          {
             "desc": "This is an unofficial package that is not provided by Synology, SynoCommunity, Temporal Technologies, or Litestream."

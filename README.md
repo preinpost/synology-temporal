@@ -23,7 +23,7 @@ An **unofficial** DSM package (SPK) to run [Temporal](https://temporal.io/) (dur
 | Minimum DSM | 7.1 (`os_min_ver="7.1-42661"`) |
 | Architectures | `x64` (Intel/AMD 64-bit), `aarch64` (ARMv8: rtd1296, rtd1619b, armada37xx) |
 | Service account | `sc-temporal` (DSM 7 package user) |
-| CLI symlinks (`/usr/local/bin`) | `temporal`, `tdbg`, `temporal-sql-tool`, `litestream`, `temporal-litestream-test` |
+| CLI symlinks (`/usr/local/bin`) | `temporal`, `tdbg`, `temporal-sql-tool`, `litestream`, `temporal-litestream-test`, `temporal-token` |
 
 ## Architecture
 
@@ -36,8 +36,9 @@ A single POSIX supervisor (`bin/temporal-launcher.sh`, started by DSM under `sc-
    - On every restart or Temporal upgrade, runs `temporal-sql-tool update-schema` idempotently against `versioned/` migrations rather than relying on `connectAttributes.setup: true` (which does not apply versioned migrations).
 2. **Runtime configuration generation**: renders `${SYNOPKG_PKGVAR}/run/temporal.yaml` and `ui-server.yaml` from `${SYNOPKG_PKGVAR}/environment-variables` and `SHARE_PATH` (or uses user-supplied `TEMPORAL_CUSTOM_CONFIG` / `TEMPORAL_UI_CUSTOM_CONFIG`).
    - Frontend binds to `0.0.0.0` (gRPC `7233`, HTTP `7243`), while internal single-node services (`matching`, `history`, `worker`, membership) stay bound to `127.0.0.1`.
+   - When `TEMPORAL_AUTH_MODE=jwt`, `temporal-server` runs **without `--allow-no-auth`** using Temporal's `default` JWT authorizer/claimMapper, and starts a loopback-only `internal-frontend` (`127.0.0.1:7236`, membership `6936`) so startup namespace bootstrap and Web UI work locally without requiring an API key.
 3. **Default namespace bootstrap**: starts `temporal-server`, waits for gRPC readiness (`temporal operator cluster health`), and ensures the `default` namespace exists (`TEMPORAL_DEFAULT_NAMESPACE_RETENTION=72h`, idempotent on restart).
-4. **Web UI**: starts `ui-server` on `0.0.0.0:8233` pointing to `127.0.0.1:7233`.
+4. **Web UI**: starts `ui-server` on `0.0.0.0:8233` pointing to `127.0.0.1:7233` (or `127.0.0.1:7236` loopback `internal-frontend` when `TEMPORAL_AUTH_MODE=jwt` and `TEMPORAL_UI_USE_INTERNAL_FRONTEND=true`).
 5. **Optional Litestream replication**: if `LITESTREAM_ENABLED=true`, launches `litestream replicate` in an isolated subshell that loads S3 credentials from `${SYNOPKG_PKGVAR}/litestream.env` (or mode `600` key files) so secrets are never exposed to `temporal-server` or `ui-server`.
 6. **Supervision & graceful shutdown**: if any managed child exits unexpectedly, the remaining children are stopped cleanly and the launcher exits non-zero so DSM marks the package stopped. On `SIGTERM`/`SIGINT`, processes shut down in reverse order: `ui-server` → `temporal-server` → `litestream` (allowing a clean final WAL flush).
 
@@ -57,7 +58,8 @@ A single POSIX supervisor (`bin/temporal-launcher.sh`, started by DSM under `sc-
      - If the shared folder does not exist, DSM creates it on the installation volume and grants `sc-temporal` read/write access.
      - To use another volume, create the shared folder in Control Panel first and enter its name.
      - The wizard share (`SHARE_PATH` in `/var/packages/temporal/etc/installer-variables`) is the sole source of the SQLite data directory.
-   - Optionally check **Enable Litestream continuous S3 backup (optional)** to configure continuous SQLite replication to an S3-compatible store (such as local Synology RustFS, Cloudflare R2, or AWS S3) directly in Step 2 of the wizard. Leave it unchecked to skip Step 2 cleanly.
+   - Optionally check **Enable JWT API key authentication for gRPC/HTTP (recommended for external workers)** to enable RS256 Bearer JWT authentication and deliver your initial `temporal-api-key.txt` straight to your shared folder (no SSH required).
+   - Optionally check **Enable Litestream continuous S3 backup (optional)** to configure continuous SQLite replication to an S3-compatible store (such as local Synology RustFS, Cloudflare R2, or AWS S3). Unchecked steps are skipped automatically.
 5. After installation, click **Temporal** in the DSM main menu or open `http://<NAS>:8233/`.
 
 ## Ports
@@ -89,6 +91,11 @@ TEMPORAL_BIND_IP=0.0.0.0
 TEMPORAL_GRPC_PORT=7233
 TEMPORAL_HTTP_PORT=7243
 TEMPORAL_INTERNAL_IP=127.0.0.1
+TEMPORAL_AUTH_MODE=none
+TEMPORAL_INTERNAL_FRONTEND_PORT=7236
+TEMPORAL_UI_USE_INTERNAL_FRONTEND=true
+#TEMPORAL_JWT_JWKS_URIS=
+TEMPORAL_JWT_REFRESH_INTERVAL=1m
 TEMPORAL_UI_BIND_IP=0.0.0.0
 TEMPORAL_UI_PORT=8233
 TEMPORAL_LOG_LEVEL=info
@@ -110,6 +117,114 @@ LITESTREAM_ENABLED=false
 - **Logs**:
   - Service log: `/var/packages/temporal/var/temporal.log`
   - Installer log: `/var/log/packages/temporal.log`
+
+## Optional JWT API Key Authentication (Zero-SSH Setup)
+
+JWT authentication is **disabled by default** (`TEMPORAL_AUTH_MODE=none`) for zero-friction LAN usage, and can be enabled, rotated, or disabled anytime with **zero SSH** via the DSM install/upgrade wizard.
+
+### Enable & Retrieve Your API Key via DSM File Station (No SSH)
+
+1. During installation — or anytime later by reinstalling the same SPK in **Package Center → Manual Install** — check **Enable JWT API key authentication for gRPC/HTTP** on Step 1.
+2. On Step 2 (**JWT API key authentication**):
+   - **API key lifetime**: default `365d` (accepts `<number>[dhms]`, e.g. `30d`, `365d`, `3650d`, `24h`).
+   - **Permission scope**:
+     - `Default namespace admin (default:admin)` *(recommended)* — full access to the `default` namespace.
+     - `Full cluster admin (temporal-system:admin)` — full admin across all namespaces and cluster-level operator APIs.
+   - **External JWKS URL (optional)**: leave blank to auto-generate a local RSA-2048 signing key on the NAS under `/var/packages/temporal/var/jwt/` (`private-key.pem` mode `0600` owned by `sc-temporal`, `jwks.json`, `kid`).
+3. Open **DSM File Station**, navigate to your chosen shared folder (default `temporal`), and open `temporal-api-key.txt`.
+4. Copy the JWT token into your worker/client's `TEMPORAL_API_KEY`, then **delete `temporal-api-key.txt`** from File Station.
+   - Deleting `temporal-api-key.txt` does **not** revoke the token.
+   - On future ordinary upgrades, the installer preserves your existing signing key and does **not** recreate `temporal-api-key.txt`.
+
+### Key Rotation & Revocation (No SSH)
+
+To revoke all previously issued tokens and mint a fresh one:
+
+1. Reinstall the same SPK in **Package Center → Manual Install** (upgrade wizard).
+2. Keep **Enable JWT API key authentication** checked.
+3. On Step 2, check **Rotate signing key and issue a new temporal-api-key.txt (revokes all existing tokens)**.
+4. Retrieve the new token from `temporal-api-key.txt` in DSM File Station and delete the file after copying. All tokens signed with the old key are immediately rejected (`PermissionDenied` / `403`).
+
+Unchecking **Enable JWT API key authentication** on upgrade switches `TEMPORAL_AUTH_MODE=none` without deleting `/var/packages/temporal/var/jwt/` so you can safely toggle back on later.
+
+### Web UI & TLS Exposure Guidance
+
+- **Web UI (`8233`)**: when `TEMPORAL_AUTH_MODE=jwt` and `TEMPORAL_UI_USE_INTERNAL_FRONTEND=true` (default), `temporal-server` starts a loopback-only `internal-frontend` on `127.0.0.1:7236` (`membershipPort: 6936`) and `ui-server` connects to it locally — so DSM Web UI continues to work seamlessly on your LAN while external gRPC (`7233`) and HTTP (`7243`) enforce JWT authentication.
+- **Always use TLS externally**: a JWT is a bearer token. Never expose plain-text ports `7233`/`7243` directly to the internet; put them behind TLS such as **Cloudflare Tunnel (gRPC / HTTP2)** or **DSM Control Panel → Login Portal → Reverse Proxy (HTTPS)**.
+
+### Connecting Workers, SDKs & CLI
+
+Temporal CLI (over TLS via Cloudflare Tunnel / DSM Reverse Proxy, or plaintext LAN with `--tls=false` since `temporal` CLI auto-enables TLS when `--api-key` is set):
+
+```sh
+export TEMPORAL_API_KEY="<paste-jwt-token>"
+# Over TLS (recommended for external access):
+temporal workflow list --address temporal.example.com:443 --api-key "$TEMPORAL_API_KEY"
+# Plaintext LAN test:
+temporal workflow list --address <NAS>:7233 --tls=false --api-key "$TEMPORAL_API_KEY"
+```
+
+Temporal HTTP API (port `7243`):
+
+```sh
+curl -H "Authorization: Bearer $TEMPORAL_API_KEY" http://<NAS>:7243/api/v1/namespaces/default
+```
+
+Temporal SDKs (TypeScript / Python / Go — pass `apiKey` over TLS or local tunnel):
+
+```python
+# Python SDK (temporalio)
+from temporalio.client import Client
+import os
+
+client = await Client.connect(
+    "temporal.example.com:443",
+    namespace="default",
+    api_key=os.environ["TEMPORAL_API_KEY"],
+    tls=True,
+)
+```
+
+```typescript
+// TypeScript SDK (@temporalio/client)
+import { Connection, Client } from '@temporalio/client';
+
+const connection = await Connection.connect({
+  address: 'temporal.example.com:443',
+  tls: true,
+  apiKey: process.env.TEMPORAL_API_KEY,
+});
+const client = new Client({ connection, namespace: 'default' });
+```
+
+### External JWKS URL (OIDC / IdP)
+
+If you issue JWTs from an external identity provider (Auth0, Keycloak, Dex, Authelia, etc.), enter its JWKS endpoint (`https://.../.well-known/jwks.json`) in the wizard's **External JWKS URL** field (or set comma-separated URIs in `TEMPORAL_JWT_JWKS_URIS` in `environment-variables`). Tokens must contain `sub` and `permissions` claims using Temporal's default permission strings (`<namespace>:admin`, `<namespace>:write`, `<namespace>:worker`, `<namespace>:read`, or `temporal-system:admin`).
+
+### Optional `temporal-token` SSH CLI
+
+For advanced token management over SSH (custom subjects, per-namespace read/write/worker tokens, or scripted rotation), use the bundled pure-POSIX `temporal-token` command (requires only `/usr/bin/openssl`, no `xxd`/`jq`/`python3`):
+
+```sh
+# Check active key ID, JWKS path, and private key permissions
+sudo -u sc-temporal temporal-token status
+
+# Mint a scoped worker token for a specific namespace
+sudo -u sc-temporal temporal-token create \
+  --sub "my-worker" \
+  --perm "default:write" \
+  --perm "default:worker" \
+  --ttl 90d
+
+# Mint a full cluster admin token
+sudo -u sc-temporal temporal-token create \
+  --sub "cluster-admin" \
+  --perm "temporal-system:admin" \
+  --ttl 30d
+
+# Rotate the RSA-2048 signing key and emit a new token (revokes previous tokens on JWKS refresh/restart)
+sudo -u sc-temporal temporal-token rotate --emit --perm "default:admin" --ttl 365d
+```
 
 ## Optional Litestream Continuous Backup (S3 / R2 / Synology RustFS)
 
@@ -204,7 +319,7 @@ sudo -u sc-temporal env \
 
 ## Upgrade & Uninstall
 
-- **Upgrade**: manual install of a newer (or the same) SPK launches `upgrade_uifile.sh` with the current shared folder and non-secret Litestream S3 settings pre-filled (secrets are never pre-filled; leave blank to keep existing keys). Existing files in `/var/packages/temporal/var/` (`environment-variables`, `dynamicconfig.yaml`, `litestream.yml`, `litestream.env`, key files) are preserved; new defaults are saved alongside as `*.new`. On start, `temporal-sql-tool update-schema` automatically applies any new versioned SQLite migrations.
+- **Upgrade**: manual install of a newer (or the same) SPK launches `upgrade_uifile.sh` with the current shared folder, non-secret JWT settings, and non-secret Litestream S3 settings pre-filled (secrets and signing keys are never pre-filled; existing JWT signing keys are kept unless you check key rotation, and `temporal-api-key.txt` is not recreated on normal upgrades). Existing files in `/var/packages/temporal/var/` (`environment-variables`, `dynamicconfig.yaml`, `jwt/`, `litestream.yml`, `litestream.env`, key files) are preserved; new defaults are saved alongside as `*.new`. On start, `temporal-sql-tool update-schema` automatically applies any new versioned SQLite migrations.
 - **Uninstall**:
   - **Uninstall only** (default): preserves `/var/packages/temporal/var` and `/var/packages/temporal/etc`.
   - **Delete all package data**: removes `/var/packages/temporal/var` and `/var/packages/temporal/etc` (including logs and `litestream.env`).
@@ -214,7 +329,7 @@ sudo -u sc-temporal env \
 
 - **DSM 7.1+ and 64-bit (`x64`, `aarch64`) only.**
 - **Single-node SQLite**: suited for homelab, NAS, and small-to-medium workloads. For high-throughput multi-node clusters, use PostgreSQL or MySQL.
-- **No TLS / auth enabled by default**: Temporal runs with `--allow-no-auth` on plain HTTP/gRPC. Restrict ports to your LAN or place behind DSM Reverse Proxy / Tailscale / WireGuard.
+- **No TLS built in (auth optional)**: by default Temporal runs with `--allow-no-auth` on plain HTTP/gRPC. Enable optional JWT API key authentication in the wizard for external workers, and always place externally exposed ports (`7233`/`7243`/`8233`) behind TLS (Cloudflare Tunnel, DSM Reverse Proxy HTTPS, or Tailscale/WireGuard).
 - **Package icon**: original artwork generated by `scripts/make-icon.py`, not the official Temporal logo.
 
 ## Building
@@ -251,7 +366,7 @@ Downloads the release tarballs, verifies SHA256 against upstream checksums, rege
 
 ```sh
 # Build provenance attestation (GitHub CLI)
-gh attestation verify temporal_x64-7.1_1.33.0-3.spk -R preinpost/synology-temporal
+gh attestation verify temporal_x64-7.1_1.33.0-4.spk -R preinpost/synology-temporal
 
 # Checksums
 sha256sum -c SHA256SUMS --ignore-missing

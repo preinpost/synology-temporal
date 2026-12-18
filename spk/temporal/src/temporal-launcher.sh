@@ -24,13 +24,23 @@ TEMPORAL_BIND_IP="${TEMPORAL_BIND_IP:-0.0.0.0}"
 TEMPORAL_INTERNAL_IP="${TEMPORAL_INTERNAL_IP:-127.0.0.1}"
 TEMPORAL_GRPC_PORT="${TEMPORAL_GRPC_PORT:-7233}"
 TEMPORAL_HTTP_PORT="${TEMPORAL_HTTP_PORT:-7243}"
+TEMPORAL_INTERNAL_FRONTEND_PORT="${TEMPORAL_INTERNAL_FRONTEND_PORT:-7236}"
 TEMPORAL_MATCHING_PORT="${TEMPORAL_MATCHING_PORT:-7235}"
 TEMPORAL_HISTORY_PORT="${TEMPORAL_HISTORY_PORT:-7234}"
 TEMPORAL_WORKER_PORT="${TEMPORAL_WORKER_PORT:-7239}"
 TEMPORAL_FRONTEND_MEMBERSHIP_PORT="${TEMPORAL_FRONTEND_MEMBERSHIP_PORT:-6933}"
+TEMPORAL_INTERNAL_FRONTEND_MEMBERSHIP_PORT="${TEMPORAL_INTERNAL_FRONTEND_MEMBERSHIP_PORT:-6936}"
 TEMPORAL_MATCHING_MEMBERSHIP_PORT="${TEMPORAL_MATCHING_MEMBERSHIP_PORT:-6935}"
 TEMPORAL_HISTORY_MEMBERSHIP_PORT="${TEMPORAL_HISTORY_MEMBERSHIP_PORT:-6934}"
 TEMPORAL_WORKER_MEMBERSHIP_PORT="${TEMPORAL_WORKER_MEMBERSHIP_PORT:-6939}"
+
+TEMPORAL_AUTH_MODE="${TEMPORAL_AUTH_MODE:-none}"
+TEMPORAL_UI_USE_INTERNAL_FRONTEND="${TEMPORAL_UI_USE_INTERNAL_FRONTEND:-true}"
+TEMPORAL_JWT_JWKS_URIS="${TEMPORAL_JWT_JWKS_URIS:-}"
+TEMPORAL_JWT_REFRESH_INTERVAL="${TEMPORAL_JWT_REFRESH_INTERVAL:-1m}"
+JWT_DIR="${SYNOPKG_PKGVAR}/jwt"
+JWT_PRIVATE_KEY_FILE="${JWT_DIR}/private-key.pem"
+JWT_JWKS_FILE="${JWT_DIR}/jwks.json"
 
 TEMPORAL_UI_BIND_IP="${TEMPORAL_UI_BIND_IP:-0.0.0.0}"
 TEMPORAL_UI_PORT="${TEMPORAL_UI_PORT:-8233}"
@@ -67,6 +77,26 @@ log ()
 if [ -z "${SHARE_PATH}" ] || [ ! -d "${SHARE_PATH}" ]; then
    log "ERROR: SHARE_PATH is not set or not a directory: '${SHARE_PATH}'"
    exit 1
+fi
+
+case "${TEMPORAL_AUTH_MODE}" in
+   none|jwt) ;;
+   *)
+      log "ERROR: invalid TEMPORAL_AUTH_MODE '${TEMPORAL_AUTH_MODE}' (expected 'none' or 'jwt')."
+      exit 1
+      ;;
+esac
+
+if [ "${TEMPORAL_AUTH_MODE}" = "jwt" ]; then
+   BOOTSTRAP_GRPC_PORT="${TEMPORAL_INTERNAL_FRONTEND_PORT}"
+   if [ "${TEMPORAL_UI_USE_INTERNAL_FRONTEND}" = "true" ]; then
+      UI_GRPC_PORT="${TEMPORAL_INTERNAL_FRONTEND_PORT}"
+   else
+      UI_GRPC_PORT="${TEMPORAL_GRPC_PORT}"
+   fi
+else
+   BOOTSTRAP_GRPC_PORT="${TEMPORAL_GRPC_PORT}"
+   UI_GRPC_PORT="${TEMPORAL_GRPC_PORT}"
 fi
 
 TEMPORAL_DB="${SHARE_PATH}/temporal.db"
@@ -227,6 +257,71 @@ run_migrations ()
 # ---------------------------------------------------------------------------
 # Step 2: Generate runtime YAML configurations
 # ---------------------------------------------------------------------------
+yaml_escape_dq ()
+{
+   printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr -d '\r\n'
+}
+
+build_jwt_key_uris_yaml ()
+{
+   _jwks_raw="$(printf '%s' "${TEMPORAL_JWT_JWKS_URIS}" | tr -d '\r\n')"
+   _jwks_trimmed="$(printf '%s' "${_jwks_raw}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+   _jwks_yaml=""
+
+   if [ -n "${_jwks_trimmed}" ]; then
+      _old_ifs="${IFS}"
+      IFS=','
+      for _uri in ${_jwks_trimmed}; do
+         _u="$(printf '%s' "${_uri}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+         [ -n "${_u}" ] || continue
+         case "${_u}" in
+            file://*)
+               _fpath="${_u#file://}"
+               if [ "${_fpath}" = "${JWT_JWKS_FILE}" ] && [ ! -s "${JWT_JWKS_FILE}" ] && [ -s "${JWT_PRIVATE_KEY_FILE}" ] && [ -x "${BIN_DIR}/temporal-token" ]; then
+                  log "WARNING: ${JWT_JWKS_FILE} missing; regenerating from existing private key..."
+                  SYNOPKG_PKGDEST="${SYNOPKG_PKGDEST}" SYNOPKG_PKGVAR="${SYNOPKG_PKGVAR}" "${BIN_DIR}/temporal-token" init --quiet
+               fi
+               if [ ! -r "${_fpath}" ]; then
+                  IFS="${_old_ifs}"
+                  log "ERROR: configured JWKS file URI is not readable: ${_u}"
+                  return 1
+               fi
+               ;;
+         esac
+         _u_esc="$(yaml_escape_dq "${_u}")"
+         _jwks_yaml="${_jwks_yaml}        - \"${_u_esc}\"
+"
+      done
+      IFS="${_old_ifs}"
+   fi
+
+   if [ -z "${_jwks_yaml}" ]; then
+      # Default to local NAS JWKS file
+      if [ ! -s "${JWT_JWKS_FILE}" ] && [ -s "${JWT_PRIVATE_KEY_FILE}" ] && [ -x "${BIN_DIR}/temporal-token" ]; then
+         log "WARNING: ${JWT_JWKS_FILE} missing; regenerating from existing private key..."
+         SYNOPKG_PKGDEST="${SYNOPKG_PKGDEST}" SYNOPKG_PKGVAR="${SYNOPKG_PKGVAR}" "${BIN_DIR}/temporal-token" init --quiet
+      fi
+      if [ ! -s "${JWT_JWKS_FILE}" ] || [ ! -r "${JWT_JWKS_FILE}" ]; then
+         log "ERROR: TEMPORAL_AUTH_MODE=jwt but no external TEMPORAL_JWT_JWKS_URIS is configured and local JWKS is missing: ${JWT_JWKS_FILE}"
+         log "ERROR: Re-run the DSM upgrade wizard with JWT enabled, or run 'sudo -u sc-temporal temporal-token init'."
+         return 1
+      fi
+      if [ -f "${JWT_PRIVATE_KEY_FILE}" ]; then
+         _kmode="$(ls -ld "${JWT_PRIVATE_KEY_FILE}" 2>/dev/null | awk '{print $1}')"
+         case "${_kmode}" in
+            ????r*|???????r*)
+               log "WARNING: ${JWT_PRIVATE_KEY_FILE} is readable by group/others (${_kmode}); recommend chmod 600."
+               ;;
+         esac
+      fi
+      _u_esc="$(yaml_escape_dq "file://${JWT_JWKS_FILE}")"
+      _jwks_yaml="        - \"${_u_esc}\"
+"
+   fi
+
+   JWT_KEY_URIS_YAML="${_jwks_yaml}"
+}
+
 generate_configs ()
 {
    if [ ! -f "${TEMPORAL_DYNAMIC_CONFIG}" ]; then
@@ -246,7 +341,13 @@ EOF
       log "Using custom Temporal config: ${TEMPORAL_CUSTOM_CONFIG}"
       cp "${TEMPORAL_CUSTOM_CONFIG}" "${RUNTIME_DIR}/temporal.yaml"
    else
-      cat > "${RUNTIME_DIR}/temporal.yaml.tmp" <<EOF
+      JWT_KEY_URIS_YAML=""
+      if [ "${TEMPORAL_AUTH_MODE}" = "jwt" ]; then
+         build_jwt_key_uris_yaml
+      fi
+
+      {
+         cat <<EOF
 log:
   stdout: true
   level: "${TEMPORAL_LOG_LEVEL}"
@@ -294,6 +395,18 @@ global:
   membership:
     maxJoinDuration: 30s
     broadcastAddress: "${TEMPORAL_INTERNAL_IP}"
+EOF
+         if [ "${TEMPORAL_AUTH_MODE}" = "jwt" ]; then
+            cat <<EOF
+  authorization:
+    authorizer: "default"
+    claimMapper: "default"
+    jwtKeyProvider:
+      keySourceURIs:
+${JWT_KEY_URIS_YAML}      refreshInterval: "${TEMPORAL_JWT_REFRESH_INTERVAL}"
+EOF
+         fi
+         cat <<EOF
 
 services:
   frontend:
@@ -302,6 +415,18 @@ services:
       membershipPort: ${TEMPORAL_FRONTEND_MEMBERSHIP_PORT}
       bindOnIP: "${TEMPORAL_BIND_IP}"
       httpPort: ${TEMPORAL_HTTP_PORT}
+EOF
+         if [ "${TEMPORAL_AUTH_MODE}" = "jwt" ]; then
+            cat <<EOF
+
+  internal-frontend:
+    rpc:
+      grpcPort: ${TEMPORAL_INTERNAL_FRONTEND_PORT}
+      membershipPort: ${TEMPORAL_INTERNAL_FRONTEND_MEMBERSHIP_PORT}
+      bindOnLocalHost: true
+EOF
+         fi
+         cat <<EOF
 
   matching:
     rpc:
@@ -341,6 +466,7 @@ dynamicConfigClient:
   filepath: "${TEMPORAL_DYNAMIC_CONFIG}"
   pollInterval: "10s"
 EOF
+      } > "${RUNTIME_DIR}/temporal.yaml.tmp"
       mv -f "${RUNTIME_DIR}/temporal.yaml.tmp" "${RUNTIME_DIR}/temporal.yaml"
    fi
 
@@ -353,7 +479,7 @@ EOF
       cp "${TEMPORAL_UI_CUSTOM_CONFIG}" "${RUNTIME_DIR}/ui-server.yaml"
    else
       cat > "${RUNTIME_DIR}/ui-server.yaml.tmp" <<EOF
-temporalGrpcAddress: "127.0.0.1:${TEMPORAL_GRPC_PORT}"
+temporalGrpcAddress: "127.0.0.1:${UI_GRPC_PORT}"
 host: "${TEMPORAL_UI_BIND_IP}"
 port: ${TEMPORAL_UI_PORT}
 publicPath: "${TEMPORAL_UI_PUBLIC_PATH}"
@@ -377,7 +503,7 @@ EOF
 wait_for_temporal ()
 {
    _elapsed=0
-   log "Waiting for temporal-server gRPC on 127.0.0.1:${TEMPORAL_GRPC_PORT} (timeout ${TEMPORAL_STARTUP_TIMEOUT}s)..."
+   log "Waiting for temporal-server gRPC on 127.0.0.1:${BOOTSTRAP_GRPC_PORT} (timeout ${TEMPORAL_STARTUP_TIMEOUT}s)..."
    while [ "${_elapsed}" -lt "${TEMPORAL_STARTUP_TIMEOUT}" ]; do
       if [ "${STOP_REQUESTED}" = "1" ]; then
          return 1
@@ -386,9 +512,12 @@ wait_for_temporal ()
          log "ERROR: temporal-server exited during startup."
          return 1
       fi
-      if "${BIN_DIR}/temporal" operator cluster health --address "127.0.0.1:${TEMPORAL_GRPC_PORT}" >/dev/null 2>&1; then
-         log "temporal-server is serving."
-         return 0
+      if "${BIN_DIR}/temporal" operator cluster health --address "127.0.0.1:${BOOTSTRAP_GRPC_PORT}" >/dev/null 2>&1; then
+         if [ "${BOOTSTRAP_GRPC_PORT}" = "${TEMPORAL_GRPC_PORT}" ] || \
+            "${BIN_DIR}/temporal" operator cluster health --address "127.0.0.1:${TEMPORAL_GRPC_PORT}" >/dev/null 2>&1; then
+            log "temporal-server is serving."
+            return 0
+         fi
       fi
       sleep 1
       _elapsed=$((_elapsed + 1))
@@ -401,7 +530,7 @@ ensure_default_namespace ()
 {
    [ -n "${TEMPORAL_DEFAULT_NAMESPACE}" ] || return 0
    if "${BIN_DIR}/temporal" operator namespace describe \
-      --address "127.0.0.1:${TEMPORAL_GRPC_PORT}" \
+      --address "127.0.0.1:${BOOTSTRAP_GRPC_PORT}" \
       -n "${TEMPORAL_DEFAULT_NAMESPACE}" >/dev/null 2>&1; then
       log "Namespace '${TEMPORAL_DEFAULT_NAMESPACE}' already exists."
       return 0
@@ -409,7 +538,7 @@ ensure_default_namespace ()
 
    log "Creating namespace '${TEMPORAL_DEFAULT_NAMESPACE}' (retention ${TEMPORAL_DEFAULT_NAMESPACE_RETENTION})..."
    if "${BIN_DIR}/temporal" operator namespace create \
-      --address "127.0.0.1:${TEMPORAL_GRPC_PORT}" \
+      --address "127.0.0.1:${BOOTSTRAP_GRPC_PORT}" \
       --retention "${TEMPORAL_DEFAULT_NAMESPACE_RETENTION}" \
       -n "${TEMPORAL_DEFAULT_NAMESPACE}"; then
       log "Namespace '${TEMPORAL_DEFAULT_NAMESPACE}' created."
@@ -418,7 +547,7 @@ ensure_default_namespace ()
 
    # Handle benign race if namespace already exists
    if "${BIN_DIR}/temporal" operator namespace describe \
-      --address "127.0.0.1:${TEMPORAL_GRPC_PORT}" \
+      --address "127.0.0.1:${BOOTSTRAP_GRPC_PORT}" \
       -n "${TEMPORAL_DEFAULT_NAMESPACE}" >/dev/null 2>&1; then
       log "Namespace '${TEMPORAL_DEFAULT_NAMESPACE}' is available."
       return 0
@@ -500,13 +629,27 @@ start_litestream ()
 run_migrations
 generate_configs
 
-log "Starting temporal-server (gRPC ${TEMPORAL_BIND_IP}:${TEMPORAL_GRPC_PORT}, HTTP ${TEMPORAL_BIND_IP}:${TEMPORAL_HTTP_PORT})..."
-"${BIN_DIR}/temporal-server" \
-   --root "${RUNTIME_DIR}" \
-   --config . \
-   --env temporal \
-   --allow-no-auth \
-   start &
+if [ "${TEMPORAL_AUTH_MODE}" = "jwt" ]; then
+   log "Starting temporal-server (gRPC ${TEMPORAL_BIND_IP}:${TEMPORAL_GRPC_PORT}, HTTP ${TEMPORAL_BIND_IP}:${TEMPORAL_HTTP_PORT}, internal-frontend 127.0.0.1:${TEMPORAL_INTERNAL_FRONTEND_PORT}, auth=jwt)..."
+   "${BIN_DIR}/temporal-server" \
+      --root "${RUNTIME_DIR}" \
+      --config . \
+      --env temporal \
+      start \
+      --service frontend \
+      --service internal-frontend \
+      --service matching \
+      --service history \
+      --service worker &
+else
+   log "Starting temporal-server (gRPC ${TEMPORAL_BIND_IP}:${TEMPORAL_GRPC_PORT}, HTTP ${TEMPORAL_BIND_IP}:${TEMPORAL_HTTP_PORT}, auth=none)..."
+   "${BIN_DIR}/temporal-server" \
+      --root "${RUNTIME_DIR}" \
+      --config . \
+      --env temporal \
+      --allow-no-auth \
+      start &
+fi
 TEMPORAL_PID=$!
 log "temporal-server started (pid ${TEMPORAL_PID})."
 
@@ -523,7 +666,7 @@ if ! ensure_default_namespace; then
    exit 1
 fi
 
-log "Starting ui-server (${TEMPORAL_UI_BIND_IP}:${TEMPORAL_UI_PORT} -> 127.0.0.1:${TEMPORAL_GRPC_PORT})..."
+log "Starting ui-server (${TEMPORAL_UI_BIND_IP}:${TEMPORAL_UI_PORT} -> 127.0.0.1:${UI_GRPC_PORT})..."
 "${BIN_DIR}/ui-server" \
    --root "${RUNTIME_DIR}" \
    --config . \
