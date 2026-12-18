@@ -16,6 +16,63 @@ SVC_WRITE_PID=y
 SVC_WAIT_TIMEOUT=30
 SVC_CWD="${SYNOPKG_PKGVAR}"
 
+# spksrc's installer.dsm7 executes `eval ${FUNC} 2>&1 | install_log`, which runs
+# service_postinst in a pipeline subshell and discards its non-zero exit code
+# (and postinst unconditionally ends with `exit 0`). Override call_func when
+# sourced by installer.dsm7 (identified by install_log being a function) so a
+# failing service_postinst still logs via install_log AND aborts postinst with
+# its real non-zero exit code, allowing DSM Package Center to display the error
+# written to SYNOPKG_TEMP_LOGFILE and roll back cleanly.
+if type install_log 2>/dev/null | grep -q 'function' 2>/dev/null; then
+   call_func ()
+   {
+      FUNC=$1
+      if type "${FUNC}" 2>/dev/null | grep -q 'function' 2>/dev/null; then
+         install_log "Begin ${FUNC}"
+         LOG=$2
+         ARG=$3
+         if [ -z "${LOG}" ]; then
+            if [ -z "${ARG}" ]; then
+               eval "${FUNC}"
+            else
+               eval "${FUNC}" "${ARG}"
+            fi
+         elif [ "${FUNC}" = "service_postinst" ]; then
+            _rc_dir="${SYNOPKG_PKGVAR:-/tmp}"
+            [ -d "${_rc_dir}" ] && [ -w "${_rc_dir}" ] || _rc_dir="/tmp"
+            _rc_file="${_rc_dir}/.postinst-rc.$$"
+            rm -f "${_rc_file}" 2>/dev/null || true
+            {
+               (
+                  if [ -z "${ARG}" ]; then
+                     eval "${FUNC}"
+                  else
+                     eval "${FUNC}" "${ARG}"
+                  fi
+               )
+               echo "$?" > "${_rc_file}"
+            } 2>&1 | ${LOG}
+            _rc=0
+            if [ -r "${_rc_file}" ]; then
+               _rc="$(cat "${_rc_file}" 2>/dev/null || echo 0)"
+               rm -f "${_rc_file}" 2>/dev/null || true
+            fi
+            if [ "${_rc}" != "0" ]; then
+               install_log "End ${FUNC} (failed with exit code ${_rc})"
+               exit "${_rc}"
+            fi
+         else
+            if [ -z "${ARG}" ]; then
+               eval "${FUNC}" 2>&1 | ${LOG}
+            else
+               eval "${FUNC}" "${ARG}" 2>&1 | ${LOG}
+            fi
+         fi
+         install_log "End ${FUNC}"
+      fi
+   }
+fi
+
 # Write a credential file readable by the service user only (mode 600, no
 # trailing newline). Storing bare secrets in dedicated files avoids shell/YAML
 # escaping issues for special characters ($, ", ', =, #, \) and keeps them out
@@ -209,6 +266,40 @@ service_postinst ()
          echo "Configured Litestream S3 backup (bucket=${_ls_bucket}, path=${_ls_path:-<root>}, region=${_ls_region}, force-path-style=${_ls_fps})."
       else
          echo "Litestream enabled; keeping existing ${LITESTREAM_CONFIG} (no S3 bucket specified in wizard)."
+      fi
+
+      if [ "${wizard_litestream_test:-}" = "true" ]; then
+         _test_bin="${SYNOPKG_PKGDEST}/bin/temporal-litestream-test"
+         if [ -x "${_test_bin}" ]; then
+            echo "Testing Litestream S3 connection..."
+            _test_out_dir="${SYNOPKG_PKGVAR:-/tmp}"
+            [ -d "${_test_out_dir}" ] && [ -w "${_test_out_dir}" ] || _test_out_dir="/tmp"
+            _test_out_file="${_test_out_dir}/.litestream-test-out.$$"
+            _test_rc=0
+            SHARE_PATH="${SHARE_PATH:-}" \
+            SYNOPKG_PKGDEST="${SYNOPKG_PKGDEST}" \
+            SYNOPKG_PKGVAR="${SYNOPKG_PKGVAR}" \
+            INST_ETC="${INST_ETC}" \
+               "${_test_bin}" --quiet > "${_test_out_file}" 2>&1 || _test_rc=$?
+            if [ "${_test_rc}" != "0" ]; then
+               _err_msg="$(cat "${_test_out_file}" 2>/dev/null || true)"
+               rm -f "${_test_out_file}" 2>/dev/null || true
+               echo "ERROR: Litestream S3 connection test failed (exit code ${_test_rc})."
+               [ -n "${_err_msg}" ] && printf '%s\n' "${_err_msg}"
+               if [ -n "${SYNOPKG_TEMP_LOGFILE:-}" ]; then
+                  {
+                     printf 'Litestream S3 connection test failed. Installation aborted.\n'
+                     [ -n "${_err_msg}" ] && printf '%s\n' "${_err_msg}"
+                     printf 'Uncheck "Test S3 connection during installation" to skip this check when offline.\n'
+                  } >> "${SYNOPKG_TEMP_LOGFILE}"
+               fi
+               exit 1
+            fi
+            rm -f "${_test_out_file}" 2>/dev/null || true
+            echo "Litestream S3 connection test passed."
+         else
+            echo "WARNING: ${_test_bin} not found; skipping S3 connection test."
+         fi
       fi
    elif [ "${wizard_litestream_enable:-}" = "false" ]; then
       # Explicitly unchecked in wizard: disable Litestream while preserving

@@ -23,7 +23,7 @@ An **unofficial** DSM package (SPK) to run [Temporal](https://temporal.io/) (dur
 | Minimum DSM | 7.1 (`os_min_ver="7.1-42661"`) |
 | Architectures | `x64` (Intel/AMD 64-bit), `aarch64` (ARMv8: rtd1296, rtd1619b, armada37xx) |
 | Service account | `sc-temporal` (DSM 7 package user) |
-| CLI symlinks (`/usr/local/bin`) | `temporal`, `tdbg`, `temporal-sql-tool`, `litestream` |
+| CLI symlinks (`/usr/local/bin`) | `temporal`, `tdbg`, `temporal-sql-tool`, `litestream`, `temporal-litestream-test` |
 
 ## Architecture
 
@@ -128,12 +128,24 @@ You can enable, update, or disable Litestream S3 backup directly during installa
 | **S3 Bucket name** | `temporal-backup` *(must exist)* | `my-temporal-backups` | `my-temporal-backups` |
 | **Path prefix** | `temporal` *(or empty)* | `temporal` | `temporal` |
 | **S3 Region** | `us-east-1` | `auto` | `us-east-1` *(your region)* |
-| **Path-style S3 URLs** | Checked (`true`) | Unchecked or Checked | Unchecked (`false`) |
+| **Path-style S3 URLs** | Checked (`true`) | Checked (`true`, recommended) | Unchecked (`false`) |
 | **S3 Access Key ID / Secret** | Your RustFS credentials | Your R2 API token keys | Your IAM keys |
+| **Test S3 connection during installation** | Checked (`true`, default) | Checked (`true`, default) | Checked (`true`, default) |
 
 - The wizard generates `/var/packages/temporal/var/litestream.yml` for both `${SHARE_PATH}/temporal.db` and `${SHARE_PATH}/temporal_visibility.db`, updates `LITESTREAM_ENABLED=true` in `environment-variables`, and stores non-secret S3 fields in `litestream-wizard.conf` to pre-fill future upgrades.
 - Credentials are written to mode `600` files (`/var/packages/temporal/var/litestream_access_key` and `litestream_secret_key`, readable only by `sc-temporal`) and are **never** written to `litestream.yml`, `installer-variables`, or `environment-variables`.
+- When **Test S3 connection during installation** is checked (default), the installer validates `litestream.yml` and performs a live S3 check (`ListObjectsV2`, compatible with Cloudflare R2, RustFS, MinIO, and AWS S3) before completing installation. If S3 is unreachable or the bucket/credentials are invalid, Package Center displays the exact S3 error (with credentials redacted) and aborts cleanly. Uncheck this option to skip the check when installing offline.
 - On upgrades, leave the credential fields blank to keep existing keys. Unchecking **Enable Litestream** sets `LITESTREAM_ENABLED=false` while preserving `litestream.yml` and your key files so you can re-enable later without re-entering credentials.
+
+#### Testing S3 connectivity anytime via SSH
+
+You can test your Litestream config and live S3 connectivity at any time using the bundled `temporal-litestream-test` CLI command:
+
+```sh
+sudo -u sc-temporal temporal-litestream-test
+```
+
+Options: `--config <path>` (custom `litestream.yml`), `--timeout <sec>` (per-database network timeout, default `25`), `--quiet` (errors only). It automatically loads `SHARE_PATH` from `installer-variables`, reads `litestream.env` and mode `600` key files in an isolated subshell (matching `temporal-launcher.sh`), validates YAML syntax, and verifies live replica access for each configured database without printing secrets.
 
 ### Option 2: Manual / Advanced `litestream.yml` Setup
 
@@ -239,7 +251,7 @@ Downloads the release tarballs, verifies SHA256 against upstream checksums, rege
 
 ```sh
 # Build provenance attestation (GitHub CLI)
-gh attestation verify temporal_x64-7.1_1.33.0-2.spk -R preinpost/synology-temporal
+gh attestation verify temporal_x64-7.1_1.33.0-3.spk -R preinpost/synology-temporal
 
 # Checksums
 sha256sum -c SHA256SUMS --ignore-missing

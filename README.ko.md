@@ -23,7 +23,7 @@
 | 최소 DSM | 7.1 (`os_min_ver="7.1-42661"`) |
 | 지원 아키텍처 | `x64`(Intel/AMD 64비트), `aarch64`(ARMv8: rtd1296, rtd1619b, armada37xx) |
 | 서비스 계정 | `sc-temporal` (DSM 7 패키지 전용 사용자) |
-| CLI 심볼릭 링크 (`/usr/local/bin`) | `temporal`, `tdbg`, `temporal-sql-tool`, `litestream` |
+| CLI 심볼릭 링크 (`/usr/local/bin`) | `temporal`, `tdbg`, `temporal-sql-tool`, `litestream`, `temporal-litestream-test` |
 
 ## 아키텍처
 
@@ -105,12 +105,24 @@ Litestream(`v0.5.21`)은 기본 비활성화(`LITESTREAM_ENABLED=false`) 상태�
 | **S3 Bucket name** | `temporal-backup` *(사전 생성 필요)* | `my-temporal-backups` | `my-temporal-backups` |
 | **Path prefix** | `temporal` *(또는 비워 둠)* | `temporal` | `temporal` |
 | **S3 Region** | `us-east-1` | `auto` | `us-east-1` *(사용 리전)* |
-| **Path-style S3 URLs** | 체크 (`true`) | 선택 | 체크 해제 (`false`) |
+| **Path-style S3 URLs** | 체크 (`true`) | 체크 (`true`, 권장) | 체크 해제 (`false`) |
 | **S3 Access Key ID / Secret** | RustFS 자격 증명 | R2 API 토큰 키 | IAM 액세스 키 |
+| **Test S3 connection during installation** | 체크 (`true`, 기본값) | 체크 (`true`, 기본값) | 체크 (`true`, 기본값) |
 
 - 위저드가 `${SHARE_PATH}/temporal.db`와 `${SHARE_PATH}/temporal_visibility.db` 모두를 복제하는 `/var/packages/temporal/var/litestream.yml`을 생성하고, `environment-variables`의 `LITESTREAM_ENABLED=true`를 갱신하며, 비밀이 아닌 S3 설정만 `litestream-wizard.conf`에 저장해 다음 업그레이드 시 미리 채워 줍니다.
 - 자격 증명은 `sc-temporal`만 읽을 수 있는 권한 `600` 파일(`/var/packages/temporal/var/litestream_access_key`, `litestream_secret_key`)에 저장되며 `litestream.yml`, `installer-variables`, `environment-variables`에는 절대 기록되지 않습니다.
+- **Test S3 connection during installation**이 체크되어 있으면(기본값), 설치를 마무리하기 전에 `litestream.yml` 문법 검증과 실제 S3 연결 확인(`ListObjectsV2`, Cloudflare R2 / RustFS / MinIO / AWS S3 호환)을 수행합니다. S3에 연결할 수 없거나 버킷/자격 증명이 잘못된 경우 패키지 센터에 원인(비밀 키는 마스킹됨)을 표시하고 설치를 안전하게 중단합니다. 오프라인 환경에서는 체크를 해제해 건너뛸 수 있습니다.
 - 업그레이드 시 키 입력란을 비워 두면 기존 키가 그대로 유지됩니다. 백업 체크를 해제하면 `litestream.yml`과 키 파일은 보존한 채 `LITESTREAM_ENABLED=false`로만 전환됩니다.
+
+#### SSH에서 S3 연결 수시 점검
+
+설치 이후 언제든 내장 CLI 명령 `temporal-litestream-test`로 Litestream 설정과 실제 S3 연결을 점검할 수 있습니다:
+
+```sh
+sudo -u sc-temporal temporal-litestream-test
+```
+
+주요 옵션: `--config <경로>`(별도 `litestream.yml` 지정), `--timeout <초>`(DB당 네트워크 타임아웃, 기본 `25`초), `--quiet`(오류만 출력). `installer-variables`에서 `SHARE_PATH`를 자동 로드하고 `temporal-launcher.sh`와 동일한 우선순위로 `litestream.env` 및 권한 `600` 키 파일을 격리된 서브셸에서 읽어 각 DB의 복제 대상 연결을 검증합니다(비밀 키는 출력하지 않음).
 
 ### 방법 2: 수동 / 고급 `litestream.yml` 설정
 
@@ -168,7 +180,7 @@ upstream 버전 업데이트:
 ### 다운로드 검증
 
 ```sh
-gh attestation verify temporal_x64-7.1_1.33.0-2.spk -R preinpost/synology-temporal
+gh attestation verify temporal_x64-7.1_1.33.0-3.spk -R preinpost/synology-temporal
 sha256sum -c SHA256SUMS --ignore-missing
 ```
 

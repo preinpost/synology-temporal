@@ -210,7 +210,7 @@ if [ "${HAS_CUSTOM_LS_YML}" = "1" ]; then
 else
    BUCKET_ALLOW_BLANK="false"
    BUCKET_REGEX='/^[A-Za-z0-9][A-Za-z0-9._-]{1,62}$/'
-   BUCKET_DESC="Target S3 bucket (must already exist), optional path prefix inside the bucket (produces <prefix>/temporal.db and <prefix>/temporal_visibility.db, or temporal.db and temporal_visibility.db if empty), and S3 region (use 'auto' for Cloudflare R2)."
+   BUCKET_DESC="Target S3 bucket (must already exist), optional path prefix inside the bucket (produces &lt;prefix&gt;/temporal.db and &lt;prefix&gt;/temporal_visibility.db, or temporal.db and temporal_visibility.db if empty), and S3 region (use 'auto' for Cloudflare R2)."
 fi
 
 SHARE_NAME_JSON="$(json_escape "${SHARE_NAME}")"
@@ -276,7 +276,7 @@ cat <<EOW > "${SYNOPKG_TEMP_LOGFILE}"
       "items": [
          {
             "type": "textfield",
-            "desc": "S3 Endpoint URL (optional — leave empty for standard AWS S3; e.g. http://127.0.0.1:9200 for local Synology RustFS, or https://<account>.r2.cloudflarestorage.com for Cloudflare R2).",
+            "desc": "S3 Endpoint URL (optional — leave empty for standard AWS S3; e.g. http://127.0.0.1:9200 for local Synology RustFS, or https://&lt;account&gt;.r2.cloudflarestorage.com for Cloudflare R2).",
             "subitems": [
                {
                   "key": "wizard_litestream_endpoint",
@@ -343,7 +343,7 @@ cat <<EOW > "${SYNOPKG_TEMP_LOGFILE}"
             "subitems": [
                {
                   "key": "wizard_litestream_force_path_style",
-                  "desc": "Use path-style S3 URLs (required for RustFS / MinIO)",
+                  "desc": "Use path-style S3 URLs (recommended for RustFS / MinIO / Cloudflare R2)",
                   "defaultValue": ${LS_FORCE_PATH_STYLE_BOOL}
                }
             ]
@@ -380,6 +380,17 @@ cat <<EOW > "${SYNOPKG_TEMP_LOGFILE}"
                         "errorText": "Secret Access Key cannot contain whitespace."
                      }
                   }
+               }
+            ]
+         },
+         {
+            "type": "multiselect",
+            "desc": "Verify S3 connectivity and credentials before finishing installation. Installation aborts with the S3 error if unreachable or invalid; uncheck to skip when offline.",
+            "subitems": [
+               {
+                  "key": "wizard_litestream_test",
+                  "desc": "Test S3 connection during installation",
+                  "defaultValue": true
                }
             ]
          }
