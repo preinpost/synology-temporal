@@ -1,0 +1,78 @@
+# Litestream v0.5 configuration for Synology Temporal (disabled by default).
+#
+# To enable continuous SQLite replication:
+#   1. Uncomment ONE replica block per database below and adjust bucket/endpoint.
+#   2. Keep S3 credentials OUT of this file! Store them in:
+#        /var/packages/temporal/var/litestream.env   (chmod 600, owner sc-temporal)
+#      with contents:
+#        LITESTREAM_ACCESS_KEY_ID=<your-access-key>
+#        LITESTREAM_SECRET_ACCESS_KEY=<your-secret-key>
+#      (Alternatively, store bare values without trailing newlines in mode 600
+#       files: litestream_access_key and litestream_secret_key in the same folder.)
+#   3. Set LITESTREAM_ENABLED=true in /var/packages/temporal/var/environment-variables
+#      and restart the Temporal package in DSM Package Center.
+#
+# ${SHARE_PATH} is automatically exported by the Temporal launcher and expanded
+# by Litestream at runtime.
+#
+# Reference: https://litestream.io/reference/config/
+
+# Snapshot / compaction defaults (optional; uncomment to customize)
+# snapshot:
+#   interval: 24h
+#   retention: 168h
+
+dbs:
+  # ---------------------------------------------------------------------------
+  # 1. Execution / default store (${SHARE_PATH}/temporal.db)
+  # ---------------------------------------------------------------------------
+  - path: ${SHARE_PATH}/temporal.db
+    replica:
+      # --- Example A: External S3 / Cloudflare R2 / Backblaze B2 ---
+      # type: s3
+      # bucket: my-temporal-backups
+      # path: temporal/temporal.db
+      # region: auto
+      # endpoint: https://<account-id>.r2.cloudflarestorage.com
+      # sync-interval: 10s
+
+      # --- Example B: Local Synology RustFS S3 (synology-rustfs on port 9200) ---
+      # type: s3
+      # bucket: temporal-backup
+      # path: temporal.db
+      # region: us-east-1
+      # endpoint: http://127.0.0.1:9200
+      # force-path-style: true
+      # sync-interval: 10s
+
+      # --- Example C: Local NAS folder replica ---
+      # type: file
+      # path: /volume1/backup/temporal/temporal.db
+      # sync-interval: 10s
+
+  # ---------------------------------------------------------------------------
+  # 2. Visibility store (${SHARE_PATH}/temporal_visibility.db)
+  # ---------------------------------------------------------------------------
+  - path: ${SHARE_PATH}/temporal_visibility.db
+    replica:
+      # --- Example A: External S3 / Cloudflare R2 / Backblaze B2 ---
+      # type: s3
+      # bucket: my-temporal-backups
+      # path: temporal/temporal_visibility.db
+      # region: auto
+      # endpoint: https://<account-id>.r2.cloudflarestorage.com
+      # sync-interval: 10s
+
+      # --- Example B: Local Synology RustFS S3 (synology-rustfs on port 9200) ---
+      # type: s3
+      # bucket: temporal-backup
+      # path: temporal_visibility.db
+      # region: us-east-1
+      # endpoint: http://127.0.0.1:9200
+      # force-path-style: true
+      # sync-interval: 10s
+
+      # --- Example C: Local NAS folder replica ---
+      # type: file
+      # path: /volume1/backup/temporal/temporal_visibility.db
+      # sync-interval: 10s

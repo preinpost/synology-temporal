@@ -1,0 +1,151 @@
+# synology-temporal
+
+[English](README.md)
+
+> **비공식 커뮤니티 패키지이며 Temporal Technologies, Litestream, Synology와 관련이 없습니다.**
+> Synology, SynoCommunity, Temporal Technologies, Litestream 중 어느 쪽에서도 제공하거나 지원하지 않습니다.
+
+[Temporal](https://temporal.io/)(지속 실행 플랫폼: `temporal-server`, 웹 UI `ui-server`, `temporal` CLI, `tdbg`, `temporal-sql-tool`, 선택형 `litestream` SQLite 실시간 백업)을 Synology DSM 7.1 이상에서 **Docker 없이** 네이티브 패키지로 실행하기 위한 **비공식** DSM 패키지(SPK)입니다.
+
+- 소스를 크로스 컴파일하지 않고, upstream GitHub Releases에서 배포하는 **공식 `CGO_ENABLED=0` 정적 Linux 바이너리**를 수정 없이 패키징합니다. 모든 다운로드 파일은 `cross/*/digests`(SHA1/SHA256/MD5)로 검증됩니다.
+- 패키징은 [spksrc](https://github.com/SynoCommunity/spksrc) 프레임워크(고정 git submodule + 오버레이 복사 방식)를 사용하며, [synology-rustfs](https://github.com/preinpost/synology-rustfs)의 구조를 따랐습니다.
+- 각 upstream 프로젝트의 라이선스 파일이 SPK 내 `/var/packages/temporal/target/share/doc/temporal/`(`LICENSE`, `LICENSE-ui-server`, `LICENSE-cli`, `LICENSE-litestream`)에 함께 포함됩니다.
+
+| 구성 요소 | 버전 | 라이선스 | 포함 바이너리 |
+|---|---|---|---|
+| [temporalio/temporal](https://github.com/temporalio/temporal) | 1.33.0 | MIT | `temporal-server`, `temporal-sql-tool`, `tdbg` |
+| [temporalio/ui-server](https://github.com/temporalio/ui-server) | 2.61.0 | MIT | `ui-server` |
+| [temporalio/cli](https://github.com/temporalio/cli) | 1.11.0 | MIT | `temporal` |
+| [benbjohnson/litestream](https://github.com/benbjohnson/litestream) | 0.5.21 | Apache-2.0 | `litestream` |
+
+| 항목 | 값 |
+|---|---|
+| 최소 DSM | 7.1 (`os_min_ver="7.1-42661"`) |
+| 지원 아키텍처 | `x64`(Intel/AMD 64비트), `aarch64`(ARMv8: rtd1296, rtd1619b, armada37xx) |
+| 서비스 계정 | `sc-temporal` (DSM 7 패키지 전용 사용자) |
+| CLI 심볼릭 링크 (`/usr/local/bin`) | `temporal`, `tdbg`, `temporal-sql-tool`, `litestream` |
+
+## 아키텍처
+
+단일 POSIX 런처(`bin/temporal-launcher.sh`, `sc-temporal` 계정으로 실행)가 전체 스택을 관리합니다.
+
+1. **업그레이드 안전한 SQLite 스키마 마이그레이션**: 위저드에서 고른 공유 폴더(`${SHARE_PATH}`)에 두 개의 WAL 모드 SQLite 데이터베이스를 분리 저장합니다.
+   - `${SHARE_PATH}/temporal.db` (실행 / 기본 저장소)
+   - `${SHARE_PATH}/temporal_visibility.db` (가시성 저장소)
+   - 최초 실행 시 패키지에 포함된 upstream `schema/sqlite/v3/` 스키마로 두 DB를 초기화하고 `schema_version`을 기록합니다.
+   - 재시작 또는 Temporal 업그레이드 시 `temporal-sql-tool update-schema`를 멱등(idempotent)하게 실행하여 버전별 마이그레이션(`versioned/`)을 안전하게 적용합니다(`connectAttributes.setup: true`에만 의존하지 않습니다).
+2. **런타임 설정 생성**: `${SYNOPKG_PKGVAR}/environment-variables`와 `SHARE_PATH`로부터 `${SYNOPKG_PKGVAR}/run/temporal.yaml` 및 `ui-server.yaml`을 생성합니다(또는 `TEMPORAL_CUSTOM_CONFIG` / `TEMPORAL_UI_CUSTOM_CONFIG`로 사용자 정의 YAML 사용 가능).
+   - Frontend는 `0.0.0.0`(gRPC `7233`, HTTP `7243`)에 바인딩하고, 단일 노드 내부 서비스(`matching`, `history`, `worker`, membership)는 `127.0.0.1`에 유지합니다.
+3. **`default` 네임스페이스 자동 생성**: `temporal-server` 시작 후 gRPC 준비 상태(`temporal operator cluster health`)를 확인하고 `default` 네임스페이스가 없으면 자동 생성합니다(기본 보존 기간 `72h`, 재시작 시 멱등).
+4. **웹 UI**: `ui-server`를 `0.0.0.0:8233`에서 실행해 `127.0.0.1:7233`으로 연결합니다.
+5. **선택형 Litestream 백업**: `LITESTREAM_ENABLED=true`일 때만 격리된 서브셸에서 `litestream replicate`를 실행합니다. 자격 증명은 `${SYNOPKG_PKGVAR}/litestream.env`(또는 권한 600 키 파일)에서만 읽어 `temporal-server`나 `ui-server` 환경변수로 노출되지 않습니다.
+6. **프로세스 감시 및 정상 종료**: 핵심 자식 프로세스가 예기치 않게 종료되면 나머지도 정리한 뒤 비정상 종료 코드를 반환해 DSM이 중지 상태로 인식합니다. `SIGTERM`/`SIGINT` 수신 시 `ui-server` → `temporal-server` → `litestream` 역순으로 종료해 마지막 SQLite WAL 프레임까지 안전하게 복제합니다.
+
+## 설치 (수동 설치)
+
+> ⚠️ **신뢰 수준 경고**
+> 이 SPK는 Synology 패키지 센터 공식 패키지가 아니며 서명되어 있지 않습니다. 저장소의 소스(`spk/temporal/src/service-setup.sh`, `spk/temporal/src/temporal-launcher.sh`, 위저드)를 검토했거나 직접 빌드한 SPK만 설치하세요. 서비스는 root가 아닌 `sc-temporal` 계정으로 실행됩니다.
+
+1. 제어판 → 정보 센터 또는 SSH(`uname -m`)로 NAS 아키텍처를 확인합니다(`x86_64` → `x64`, `aarch64` → `aarch64`).
+2. Releases(또는 직접 빌드한 `dist/`)에서 맞는 SPK를 받습니다.
+   - `temporal_x64-7.1_<ver>-<rev>.spk`
+   - `temporal_aarch64-7.1_<ver>-<rev>.spk`
+   - 설치 전 [다운로드 검증](#다운로드-검증)을 권장합니다.
+3. DSM **패키지 센터 → 수동 설치**에서 SPK를 선택합니다.
+4. 설치 위저드에서 **데이터 공유 폴더** 이름을 입력합니다(기본값 `temporal`).
+   - 공유 폴더가 없으면 패키지 설치 볼륨에 자동 생성되고 `sc-temporal`에 읽기/쓰기 권한이 부여됩니다.
+   - 다른 볼륨을 쓰려면 제어판에서 공유 폴더를 먼저 만든 뒤 그 이름을 입력하세요.
+5. 설치 후 DSM 메인 메뉴의 **Temporal** 아이콘을 클릭하거나 `http://<NAS>:8233/`으로 접속합니다.
+
+## 포트
+
+| 포트 | 용도 | 설정 변수 |
+|---|---|---|
+| `7233/tcp` | Temporal gRPC Frontend | `TEMPORAL_GRPC_PORT=7233` |
+| `7243/tcp` | Temporal HTTP API | `TEMPORAL_HTTP_PORT=7243` |
+| `8233/tcp` | Temporal 웹 UI | `TEMPORAL_UI_PORT=8233` |
+
+세 포트 모두 DSM 방화벽 서비스 목록(`spk/temporal/src/temporal.sc`)에 등록됩니다.
+
+동작 확인 예시:
+
+```sh
+temporal operator cluster health --address <NAS>:7233
+temporal operator namespace list --address <NAS>:7233
+curl -s http://<NAS>:7243/api/v1/namespaces/default
+```
+
+## 설정
+
+사용자 설정 파일은 `/var/packages/temporal/var/environment-variables`입니다(`KEY=VALUE` 형식, 셸 확장 없음). 수정 후 패키지를 재시작하세요.
+
+- **동적 설정**: `/var/packages/temporal/var/dynamicconfig.yaml` (재시작 없이 10초마다 자동 반영)
+- **주의**: `temporal.db` 초기화 이후에는 `TEMPORAL_HISTORY_SHARDS` 값을 변경하지 마세요.
+- **재설치 후 권한 문제**: 패키지 재설치로 `sc-temporal` UID가 바뀌어 기존 공유 폴더에 쓰기 실패 시 서비스 로그에 `ERROR:`와 해결 방법(제어판 → 공유 폴더 → 권한 → 시스템 내부 사용자 `sc-temporal` 읽기/쓰기 → 하위 폴더 및 파일에 적용)이 기록됩니다.
+- **로그**:
+  - 서비스 로그: `/var/packages/temporal/var/temporal.log`
+  - 설치 로그: `/var/log/packages/temporal.log`
+
+## 선택형 Litestream 실시간 백업 (S3 / R2 / Synology RustFS)
+
+Litestream(`v0.5.21`)은 기본 비활성화(`LITESTREAM_ENABLED=false`) 상태입니다.
+
+### 예시: 로컬 Synology RustFS(`synology-rustfs`, 포트 9200)로 복제하기
+
+1. RustFS(또는 AWS S3 / Cloudflare R2)에 버킷(예: `temporal-backup`)을 생성합니다.
+2. 자격 증명을 `/var/packages/temporal/var/litestream.env`에 권한 `600`, 소유자 `sc-temporal`로 저장합니다(비밀 키를 `litestream.yml`이나 `environment-variables`에 넣지 마세요).
+   ```sh
+   sudo install -o sc-temporal -g synocommunity -m 600 /dev/null /var/packages/temporal/var/litestream.env
+   sudo tee /var/packages/temporal/var/litestream.env >/dev/null <<'EOF'
+   LITESTREAM_ACCESS_KEY_ID=<your-access-key>
+   LITESTREAM_SECRET_ACCESS_KEY=<your-secret-key>
+   EOF
+   ```
+3. `/var/packages/temporal/var/litestream.yml`에서 `${SHARE_PATH}/temporal.db`와 `${SHARE_PATH}/temporal_visibility.db`의 RustFS S3 예시(`endpoint: http://127.0.0.1:9200`, `force-path-style: true`) 주석을 해제합니다.
+4. `/var/packages/temporal/var/environment-variables`에서 `LITESTREAM_ENABLED=true`로 바꾸고 패키지를 재시작합니다.
+
+복구 시에는 패키지를 중지한 뒤 `litestream restore`로 두 DB를 복원합니다.
+
+## 업그레이드 및 삭제
+
+- **업그레이드**: 새 SPK 수동 설치 시 기존 공유 폴더가 미리 채워진 업그레이드 위저드가 표시됩니다. `/var/packages/temporal/var/`의 기존 설정(`environment-variables`, `dynamicconfig.yaml`, `litestream.yml`, `litestream.env`)은 보존되며, 새 기본값은 `*.new` 파일로 옆에 저장됩니다. 시작 시 `temporal-sql-tool update-schema`가 새 SQLite 마이그레이션을 자동 적용합니다.
+- **삭제**:
+  - **삭제만 하기**(기본): `/var/packages/temporal/var` 및 `/var/packages/temporal/etc` 유지.
+  - **패키지 데이터 모두 삭제**: 위 두 디렉터리(로그, `litestream.env` 포함) 삭제.
+  - **어느 쪽을 선택해도 공유 폴더의 SQLite 데이터베이스(`temporal.db`, `temporal_visibility.db`)는 삭제되지 않습니다.**
+
+## 제한사항
+
+- **DSM 7.1 이상, 64비트(`x64`, `aarch64`) 전용**입니다.
+- **단일 노드 SQLite**: 홈랩/NAS 및 중소규모 워크로드에 적합합니다. 대규모 멀티노드 클러스터에는 PostgreSQL/MySQL을 권장합니다.
+- **기본 TLS/인증 미적용**: `--allow-no-auth`로 실행됩니다. 외부 공개 시 DSM 리버스 프록시 또는 Tailscale/WireGuard 등 사설망을 사용하세요.
+- **패키지 아이콘**: `scripts/make-icon.py`로 생성한 자체 아트워크이며 Temporal 공식 로고가 아닙니다.
+
+## 빌드 방법
+
+```sh
+git clone --recurse-submodules <this-repo> synology-temporal
+cd synology-temporal
+
+./scripts/build.sh            # x64 + aarch64
+./scripts/build.sh x64        # x64만
+ls -l dist/
+```
+
+upstream 버전 업데이트:
+
+```sh
+./scripts/update-version.sh --temporal 1.34.0
+./scripts/update-version.sh --ui-server 2.62.0 --cli 1.12.0 --litestream 0.5.22
+```
+
+### 다운로드 검증
+
+```sh
+gh attestation verify temporal_x64-7.1_1.33.0-1.spk -R <owner>/synology-temporal
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
+## 라이선스
+
+- 이 저장소는 [Apache License 2.0](LICENSE)으로 배포됩니다. 상세 저작권 및 출처 표시는 [NOTICE](NOTICE)를 참고하세요.

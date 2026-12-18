@@ -1,0 +1,67 @@
+# Temporal server configuration (one KEY=VALUE per line, no shell expansion).
+# Lines starting with # and empty lines are ignored.
+# This file is kept on package upgrades; new defaults are installed as
+# environment-variables.new next to it.
+# Restart the package after editing.
+#
+# Data directory: always the shared folder chosen in the install/upgrade
+# wizard (SHARE_PATH in /var/packages/temporal/etc/installer-variables).
+# SHARE_PATH or TEMPORAL_DATA_DIR set in this file is ignored. To use another
+# folder, run the upgrade wizard (reinstall the same SPK) and choose the new
+# shared folder.
+#
+# SQLite databases stored in the shared folder:
+#   ${SHARE_PATH}/temporal.db             (execution / default store)
+#   ${SHARE_PATH}/temporal_visibility.db  (visibility store)
+
+# Frontend listen address and ports
+TEMPORAL_BIND_IP=0.0.0.0
+TEMPORAL_GRPC_PORT=7233
+TEMPORAL_HTTP_PORT=7243
+
+# Internal single-node service/membership bind address (keep loopback for NAS)
+TEMPORAL_INTERNAL_IP=127.0.0.1
+
+# Temporal Web UI
+TEMPORAL_UI_BIND_IP=0.0.0.0
+TEMPORAL_UI_PORT=8233
+# Set if serving Web UI under a reverse proxy subpath (e.g. /temporal)
+TEMPORAL_UI_PUBLIC_PATH=
+# Allow CSRF cookies over plain LAN HTTP (set to false when served over HTTPS only)
+TEMPORAL_UI_COOKIE_INSECURE=true
+
+# Logging (debug | info | warn | error)
+TEMPORAL_LOG_LEVEL=info
+
+# SQLite persistence settings
+# synchronous: 2 = FULL (safest on power loss), 1 = NORMAL (faster with WAL)
+TEMPORAL_SQLITE_SYNCHRONOUS=2
+TEMPORAL_SQLITE_BUSY_TIMEOUT=10000
+TEMPORAL_SQLITE_CACHE=private
+TEMPORAL_SQLITE_MAX_CONNS=1
+TEMPORAL_SQLITE_MAX_IDLE_CONNS=1
+
+# Number of history shards.
+# WARNING: Do NOT change this after temporal.db has been initialized.
+TEMPORAL_HISTORY_SHARDS=1
+
+# Default namespace automatically ensured on startup
+TEMPORAL_DEFAULT_NAMESPACE=default
+TEMPORAL_DEFAULT_NAMESPACE_RETENTION=72h
+
+# Maximum seconds to wait for temporal-server gRPC readiness on startup
+TEMPORAL_STARTUP_TIMEOUT=60
+
+# Optional Litestream continuous SQLite replication (disabled by default).
+# Configure /var/packages/temporal/var/litestream.yml and store S3 credentials
+# in /var/packages/temporal/var/litestream.env (chmod 600, owned by sc-temporal)
+# before enabling.
+LITESTREAM_ENABLED=false
+LITESTREAM_LOG_LEVEL=info
+#LITESTREAM_CONFIG=/var/packages/temporal/var/litestream.yml
+#LITESTREAM_ENV_FILE=/var/packages/temporal/var/litestream.env
+
+# Optional advanced overrides:
+#TEMPORAL_DYNAMIC_CONFIG=/var/packages/temporal/var/dynamicconfig.yaml
+#TEMPORAL_CUSTOM_CONFIG=/var/packages/temporal/var/temporal-custom.yaml
+#TEMPORAL_UI_CUSTOM_CONFIG=/var/packages/temporal/var/ui-server-custom.yaml

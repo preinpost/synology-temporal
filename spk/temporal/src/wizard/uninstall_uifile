@@ -1,0 +1,16 @@
+[{
+  "step_title": "Uninstall Temporal",
+  "items": [{
+    "type": "singleselect",
+    "desc": "Keep or delete the package settings. <b>Your Temporal databases are never deleted by this wizard:</b> the data shared folder (<code>temporal.db</code> and <code>temporal_visibility.db</code>) stays on the volume with either choice. To remove them, delete the shared folder or its contents manually after uninstalling.",
+    "subitems": [{
+      "key": "wizard_keep_data",
+      "desc": "<b>Uninstall only.</b> Keep the configuration (environment-variables, dynamicconfig.yaml, litestream.yml, litestream.env) and logs (/var/packages/temporal/var) for a future re-installation.",
+      "defaultValue": true
+    }, {
+      "key": "wizard_delete_data",
+      "desc": "<b style=\"color: red\">Erase all of the package data files. (Not Recoverable)</b> Deletes the configuration, Litestream credentials/config, installer settings, and service log (temporal.log). Back up the log first if you need it. The SQLite databases in the shared folder are NOT deleted.",
+      "defaultValue": false
+    }]
+  }]
+}]

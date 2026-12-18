@@ -1,0 +1,3 @@
+rsc:bin/temporal-server
+rsc:bin/temporal-sql-tool
+rsc:bin/tdbg

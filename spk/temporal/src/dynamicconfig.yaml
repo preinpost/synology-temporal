@@ -1,0 +1,8 @@
+# Temporal dynamic configuration
+# Reloaded periodically (every 10s) by temporal-server without restart.
+# This file is kept on package upgrades; new defaults are saved as
+# dynamicconfig.yaml.new next to it.
+
+system.forceSearchAttributesCacheRefreshOnRead:
+  - value: true
+    constraints: {}

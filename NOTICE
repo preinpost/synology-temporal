@@ -1,0 +1,90 @@
+synology-temporal
+Copyright 2026 synology-temporal contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Unofficial community package. This project is not affiliated with, endorsed
+by, or supported by Temporal Technologies Inc., Litestream / Ben Johnson,
+Synology Inc., or SynoCommunity.
+
+-------------------------------------------------------------------------------
+synology-rustfs
+-------------------------------------------------------------------------------
+
+The repository structure, spksrc submodule + overlay copy workflow, build
+scripts, wizard layout, and CI release pipeline are modeled on
+preinpost/synology-rustfs (https://github.com/preinpost/synology-rustfs),
+Copyright 2026 preinpost, licensed under the Apache License, Version 2.0.
+
+-------------------------------------------------------------------------------
+spksrc
+-------------------------------------------------------------------------------
+
+Parts of cross/* and spk/temporal (Makefile layout, service-setup.sh, wizard
+and service configuration conventions) are derived from SynoCommunity/spksrc
+(https://github.com/SynoCommunity/spksrc), which is included as a git
+submodule (spksrc/) and is licensed under the BSD 3-Clause License:
+
+  Copyright (c) 2011, Sebastien Erard
+  All rights reserved.
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions are met:
+
+  * Redistributions of source code must retain the above copyright notice, this
+    list of conditions and the following disclaimer.
+  * Redistributions in binary form must reproduce the above copyright notice,
+    this list of conditions and the following disclaimer in the documentation
+    and/or other materials provided with the distribution.
+  * Neither the name of the zebulon nor the names of its contributors may
+    be used to endorse or promote products derived from this software without
+    specific prior written permission.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+  AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+  IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+  DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+  FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+  DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+  SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+  CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+  OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+  OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+-------------------------------------------------------------------------------
+Upstream Redistributed Binaries
+-------------------------------------------------------------------------------
+
+The SPK packages built from this repository redistribute the unmodified
+official static Linux release binaries from the following upstream projects,
+together with their respective upstream license files under
+share/doc/temporal/:
+
+1. Temporal Server (temporal-server, temporal-sql-tool, tdbg) and SQLite
+   schema files (https://github.com/temporalio/temporal)
+   Licensed under the MIT License (Copyright Temporal Technologies Inc. /
+   Uber Technologies, Inc.).
+   Installed as share/doc/temporal/LICENSE.
+
+2. Temporal UI Server (ui-server) (https://github.com/temporalio/ui-server)
+   Licensed under the MIT License (Copyright Temporal Technologies Inc. /
+   Uber Technologies, Inc.).
+   Installed as share/doc/temporal/LICENSE-ui-server.
+
+3. Temporal CLI (temporal) (https://github.com/temporalio/cli)
+   Licensed under the MIT License (Copyright Temporal Technologies Inc.).
+   Installed as share/doc/temporal/LICENSE-cli.
+
+4. Litestream (litestream) (https://github.com/benbjohnson/litestream)
+   Licensed under the Apache License, Version 2.0 (Copyright Ben Johnson /
+   Litestream contributors).
+   Installed as share/doc/temporal/LICENSE-litestream.
+
+-------------------------------------------------------------------------------
+Trademarks
+-------------------------------------------------------------------------------
+
+Temporal is a trademark of Temporal Technologies Inc. Litestream is a
+trademark of its respective owner. Synology and DSM are trademarks of
+Synology Inc. They are used here only to describe compatibility; their use
+does not imply any affiliation or endorsement.

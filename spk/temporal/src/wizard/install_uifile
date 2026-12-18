@@ -1,0 +1,42 @@
+[
+   {
+      "step_title": "Temporal configuration",
+      "items": [
+         {
+            "type": "textfield",
+            "desc": "Data shared folder for the Temporal SQLite databases (temporal.db and temporal_visibility.db). This must be a shared folder name only, without any path. It is created at installation if it does not already exist.",
+            "subitems": [
+               {
+                  "key": "wizard_data_directory",
+                  "desc": "Data shared folder",
+                  "defaultValue": "temporal",
+                  "validator": {
+                     "allowBlank": false,
+                     "regex": {
+                        "expr": "/^[^<>: */?\"]*$/",
+                        "errorText": "Share name must be a folder name only. Path separators, spaces and other special chars are not allowed."
+                     }
+                  }
+               }
+            ]
+         },
+         {
+            "desc": "If you let the installer create the shared folder, it is created on the same volume where the package is installed. To use another volume, create the shared folder in DSM Control Panel first and enter its name above."
+         }
+      ]
+   },
+   {
+      "step_title": "Temporal - Notes",
+      "items": [
+         {
+            "desc": "Default ports: gRPC frontend 7233, HTTP API 7243, Web UI 8233. The 'default' namespace is created automatically on first start."
+         },
+         {
+            "desc": "Settings can be changed in /var/packages/temporal/var/environment-variables (restart the package afterwards). Optional Litestream continuous SQLite backup is disabled by default and configured in /var/packages/temporal/var/litestream.yml."
+         },
+         {
+            "desc": "This is an unofficial package that is not provided by Synology, SynoCommunity, Temporal Technologies, or Litestream."
+         }
+      ]
+   }
+]
