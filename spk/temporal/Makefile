@@ -1,6 +1,6 @@
 SPK_NAME = temporal
 SPK_VERS = 1.33.0
-SPK_REV = 4
+SPK_REV = 5
 SPK_ICON = src/temporal.png
 DSM_UI_DIR = app
 
@@ -13,7 +13,7 @@ UNSUPPORTED_ARCHS = $(PPC_ARCHS) $(ARMv5_ARCHS) $(ARMv7_ARCHS) $(ARMv7L_ARCHS) $
 MAINTAINER = synology-temporal
 DESCRIPTION = Temporal durable execution platform (temporal-server, Web UI, Temporal CLI, tdbg, temporal-sql-tool, and optional Litestream SQLite replication). This package uses the official static Linux binaries published by the upstream projects.
 DISPLAY_NAME = Temporal
-CHANGELOG = "Add zero-SSH JWT API key authentication via DSM install/upgrade wizards, File Station temporal-api-key.txt delivery, signing key rotation, loopback internal-frontend for Web UI, and temporal-token CLI.<br/>Temporal 1.33.0, UI Server 2.61.0, Temporal CLI 1.11.0, Litestream 0.5.21."
+CHANGELOG = "Update package: Temporal 1.33.0, UI Server 2.61.0, Temporal CLI 1.11.0, Litestream 0.5.22.<br/>Changelog: <a target=\"_blank\" href=\"https://github.com/temporalio/temporal/releases/tag/v1.33.0\">https://github.com/temporalio/temporal/releases/tag/v1.33.0</a>"
 HOMEPAGE = https://temporal.io/
 LICENSE = MIT / Apache-2.0
 

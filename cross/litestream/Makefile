@@ -1,5 +1,5 @@
 PKG_NAME = litestream
-PKG_VERS = 0.5.21
+PKG_VERS = 0.5.22
 PKG_EXT = tar.gz
 PKG_DIST_NAME = litestream-$(PKG_VERS)-linux-$(PKG_DIST_ARCH).$(PKG_EXT)
 PKG_DIST_SITE = https://github.com/benbjohnson/litestream/releases/download/v$(PKG_VERS)
